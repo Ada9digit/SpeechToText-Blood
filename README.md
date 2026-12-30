@@ -1,4 +1,4 @@
-# blood-stt
+# STT-Blood
 
 Speech-to-text yang ditulis sepenuhnya dalam [Blood](https://github.com/anomalyco/blood). Model
 [Whisper](https://github.com/openai/whisper) dijalankan langsung oleh kode di repo ini: tanpa C,
@@ -19,8 +19,8 @@ program, lalu mengunduh model `tiny`.
 **Windows** (64-bit, Command Prompt, butuh `git` dan `winget`):
 
 ```bat
-git clone https://github.com/Ada9digit/blood-stt
-cd blood-stt
+git clone https://github.com/Ada9digit/STT-Blood
+cd STT-Blood
 install.cmd
 ```
 
@@ -31,7 +31,7 @@ akan meminta izin administrator. Installer resmi Blood dijalankan lewat PowerShe
 **Linux** (x86-64 atau arm64) dan **macOS** Apple Silicon:
 
 ```sh
-git clone https://github.com/Ada9digit/blood-stt && cd blood-stt
+git clone https://github.com/Ada9digit/STT-Blood && cd STT-Blood
 sh install.sh
 ```
 
