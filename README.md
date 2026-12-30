@@ -13,20 +13,20 @@ tanpa FFI, tanpa Python, tanpa library tambahan.
 
 ## Pasang
 
-Semua dipasang dari terminal. Skrip memasang Clang dan Blood 0.0.26 bila belum ada, membangun
-program, lalu mengunduh model `tiny`.
+**Windows** 10/11 64-bit. Buka **Command Prompt** (Win+R, ketik `cmd`), lalu tempel satu baris ini.
+Ia membuat folder `STT-Blood` di folder pengguna, lalu mengunduh `stt.exe` dan model `tiny`
+(sekitar 75 MB). Tidak perlu Git, compiler, atau hak administrator.
 
-**Windows** (64-bit, Command Prompt, butuh `git` dan `winget`):
-
-```bat
-git clone https://github.com/Ada9digit/STT-Blood
-cd STT-Blood
-install.cmd
+```cmd
+mkdir %USERPROFILE%\STT-Blood & cd /d %USERPROFILE%\STT-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/STT-Blood/main/dist/stt.exe & curl.exe -f -L -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin & stt.exe
 ```
 
-Di Windows skrip juga memasang Visual Studio Build Tools (C++), ukurannya beberapa GB dan Windows
-akan meminta izin administrator. Installer resmi Blood dijalankan lewat PowerShell dengan
-`-ExecutionPolicy Bypass`, hanya untuk proses itu. Blood di Windows masih eksperimental.
+Baris terakhir keluarannya cara pakai. Untuk memperbarui, jalankan baris yang sama lagi.
+`stt.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/stt.exe.info`.
+
+Membangun sendiri di Windows (opsional, butuh `git` dan `winget`): `git clone`, lalu `install.cmd`.
+Skrip itu memasang Clang, Visual Studio Build Tools (beberapa GB, minta izin administrator) dan
+Blood 0.0.26. Blood di Windows masih eksperimental.
 
 **Linux** (x86-64 atau arm64) dan **macOS** Apple Silicon:
 
@@ -35,7 +35,8 @@ git clone https://github.com/Ada9digit/STT-Blood && cd STT-Blood
 sh install.sh
 ```
 
-Model lain: `install.cmd base` atau `sh install.sh small`. Tanpa unduh model: tambahkan `nomodel`.
+Skrip memasang Clang dan Blood 0.0.26 bila belum ada, membangun program, lalu mengunduh model `tiny`.
+Model lain: `sh install.sh small` atau `install.cmd base`. Tanpa unduh model: tambahkan `nomodel`.
 
 ## Pakai
 

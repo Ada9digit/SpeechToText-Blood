@@ -1,0 +1,47 @@
+name: build
+# Builds stt.exe on Windows, checks it, and saves it to dist/ for the one-line cmd install.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["dist/**", "**.md"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood (experimental on Windows)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1 -OutFile "$env:RUNNER_TEMP\blood-install.ps1"
+          & "$env:RUNNER_TEMP\blood-install.ps1" -Version 0.0.26
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append -Encoding utf8 -FilePath $env:GITHUB_PATH
+      - run: blood check
+      - run: blood test
+      - run: blood build -o stt.exe
+      - name: Same tokens as openai-whisper (random weights)
+        run: |
+          python -m pip install -q openai-whisper
+          python verify/compare.py ./stt.exe
+      - name: DLLs that stt.exe needs
+        run: |
+          python -m pip install -q pefile
+          python -c "import pefile; print(*sorted(e.dll.decode() for e in pefile.PE('stt.exe').DIRECTORY_ENTRY_IMPORT), sep='\n')"
+      - name: Save into dist/
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p dist
+          cp stt.exe dist/stt.exe
+          printf 'source=%s\nsha256=%s\n' "$GITHUB_SHA" "$(sha256sum dist/stt.exe | cut -d' ' -f1)" > dist/stt.exe.info
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f dist/stt.exe dist/stt.exe.info
+          git diff --cached --quiet && exit 0
+          git commit -m "dist: stt.exe from ${GITHUB_SHA::7} [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
