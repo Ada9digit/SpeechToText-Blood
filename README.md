@@ -22,7 +22,8 @@ mkdir %USERPROFILE%\STT-Blood & cd /d %USERPROFILE%\STT-Blood & curl.exe -f -L -
 ```
 
 Baris terakhir keluarannya cara pakai. Untuk memperbarui, jalankan baris yang sama lagi.
-`stt.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/stt.exe.info`.
+`stt.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/stt.exe.info`. Kalau muncul pesan
+`VCRUNTIME140.dll` tidak ada: `winget install -e --id Microsoft.VCRedist.2015+.x64`.
 
 Membangun sendiri di Windows (opsional, butuh `git` dan `winget`): `git clone`, lalu `install.cmd`.
 Skrip itu memasang Clang, Visual Studio Build Tools (beberapa GB, minta izin administrator) dan
