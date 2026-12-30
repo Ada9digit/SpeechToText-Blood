@@ -3,8 +3,8 @@ name: build
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths-ignore: ["dist/**", "**.md"]
+    branches: [main, gui]
+    paths-ignore: ["dist/**", "docs/**", "**.md"]
 permissions:
   contents: write
 jobs:
@@ -21,6 +21,7 @@ jobs:
           Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1 -OutFile "$env:RUNNER_TEMP\blood-install.ps1"
           & "$env:RUNNER_TEMP\blood-install.ps1" -Version 0.0.26
           "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append -Encoding utf8 -FilePath $env:GITHUB_PATH
+      - run: blood pkg fetch
       - run: blood check
       - run: blood test
       - run: blood build -o stt.exe
@@ -28,6 +29,31 @@ jobs:
         run: |
           python -m pip install -q openai-whisper
           python verify/compare.py ./stt.exe
+      - name: stt-gui.exe (the same program, without a console window)
+        run: |
+          cp stt.exe stt-gui.exe
+          python - <<'PY'
+          import struct
+          with open("stt-gui.exe", "r+b") as f:
+              f.seek(0x3C); pe = struct.unpack("<I", f.read(4))[0]
+              f.seek(pe); assert f.read(4) == b"PE\0\0"
+              f.seek(pe + 24 + 68); assert struct.unpack("<H", f.read(2))[0] == 3
+              f.seek(pe + 24 + 68); f.write(struct.pack("<H", 2))
+          PY
+      - name: The window opens and transcribes (screenshots)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\demo" | Out-Null
+          Copy-Item stt-gui.exe "$env:RUNNER_TEMP\demo"
+          python verify/make_demo.py "$env:RUNNER_TEMP\demo"
+          ./verify/screenshot.ps1 -Dir "$env:RUNNER_TEMP\demo"
+      - name: Keep the screenshots (branch gui only)
+        if: always() && github.ref == 'refs/heads/gui'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f docs/*.png || exit 0
+          git commit -m "docs: window screenshots [skip ci]" && git push origin HEAD:gui
       - name: DLLs that stt.exe needs
         run: |
           python -m pip install -q pefile
@@ -36,12 +62,12 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p dist
-          cp stt.exe dist/stt.exe
-          printf 'source=%s\nsha256=%s\n' "$GITHUB_SHA" "$(sha256sum dist/stt.exe | cut -d' ' -f1)" > dist/stt.exe.info
+          cp stt.exe stt-gui.exe dist/
+          for f in stt.exe stt-gui.exe; do printf 'source=%s\nsha256=%s\n' "$GITHUB_SHA" "$(sha256sum dist/$f | cut -d' ' -f1)" > dist/$f.info; done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f dist/stt.exe dist/stt.exe.info
+          git add -f dist/stt.exe dist/stt.exe.info dist/stt-gui.exe dist/stt-gui.exe.info
           git diff --cached --quiet && exit 0
-          git commit -m "dist: stt.exe from ${GITHUB_SHA::7} [skip ci]"
+          git commit -m "dist: stt.exe and stt-gui.exe from ${GITHUB_SHA::7} [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main

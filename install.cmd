@@ -32,6 +32,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\blood-install.ps1" -
 :have_blood
 
 echo [4/5] Build stt.exe
+"%BLOOD%" pkg fetch || goto fail
 "%BLOOD%" build -o stt.exe || goto fail
 
 echo [5/5] Model ggml-%MODEL%.bin

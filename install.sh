@@ -32,6 +32,7 @@ if ! { [ -x "$blood" ] && "$blood" --version 2>/dev/null | grep -q "$pin"; }; th
 fi
 
 echo "[3/4] Build stt"
+"$blood" pkg fetch
 "$blood" build -o stt
 
 echo "[4/4] Model ggml-$model.bin"

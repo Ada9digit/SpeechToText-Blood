@@ -1,0 +1,416 @@
+/// The STT-Blood window (Blood `ui`), Material 3 Expressive, dark. The transcription runs in a
+/// second process of this program (`stt worker ...`), so the window never freezes.
+namespace stt
+
+@derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
+
+pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Tick }
+
+pub struct State {
+    src: str = ""
+    lang: str = "id"
+    translate: bool = false
+    model: str = ""
+    models: Vec<str> = []
+    phase: Phase = .Idle
+    note: str = ""
+    text: str = ""
+    done: u64 = 0
+    total: u64 = 0
+    tick: u64 = 0
+    work: str = ""
+    picking: bool = false
+}
+
+const PAGE: u32 = 0x121016u32
+const CARD: u32 = 0x1d1a26u32
+const TONE: u32 = 0x2c283au32
+const TONE_HI: u32 = 0x3a354du32
+const PRIMARY: u32 = 0xcabeffu32
+const ON_PRIMARY: u32 = 0x271a63u32
+const ACCENT: u32 = 0x8b7cffu32
+const INK: u32 = 0xede9f7u32
+const MUTED: u32 = 0xa6a0b8u32
+const ERROR: u32 = 0xffb4abu32
+const WAVE_W: f32 = 488.0
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+// ---------- pieces ----------
+
+fn key_button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, size: f32, move look: ui.Style, move msg: Msg) {
+    let pad_y = std.num.max(0.0, (h - size * 1.3) * 0.5)
+    let font = ui.Font { align: ui.TextAlign.Center, trim_line_height: true, ..ui.Font.sized(size, ui.FACE_SEMIBOLD) }
+    let st = v.style(ui.Style { font: font, text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap, pad: ui.Insets.xy(12.0, pad_y), ..look })
+    v.button_box(key, label, w, .Fixed(h), st, msg)
+}
+
+/// One segment of a connected button group: the chosen one becomes a full pill.
+fn chip(mut v: ui.View<Msg>, key: str, label: str, on_: bool, first: bool, last: bool, move msg: Msg) {
+    let l: f32 = if on_ || first { 22.0 } else { 6.0 }
+    let r: f32 = if on_ || last { 22.0 } else { 6.0 }
+    let look = ui.Style {
+        bg: .Some(rgb(if on_ { PRIMARY } else { TONE })),
+        hover_bg: .Some(rgb(if on_ { 0xd8d0ffu32 } else { TONE_HI })),
+        color: .Some(rgb(if on_ { ON_PRIMARY } else { INK })),
+        radii: .Some(ui.CornerRadii.new(l, r, r, l))
+    }
+    key_button(mut v, key, label, .Fill, 44.0, 13.0, look, msg)
+}
+
+fn pill(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, move msg: Msg) {
+    let look = ui.Style { bg: .Some(rgb(TONE)), hover_bg: .Some(rgb(TONE_HI)), color: .Some(rgb(INK)), radius: 22.0 }
+    key_button(mut v, key, label, w, 44.0, 13.0, look, msg)
+}
+
+/// The large filled button for the main action.
+fn hero_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let look = ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x5b4bffu32), to: rgb(0xd63cc4u32) }), color: .Some(rgb(0xffffffu32)), radius: 32.0 }
+    key_button(mut v, key, label, .Fill, 64.0, 18.0, look, msg)
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, c: u32) {
+    let st = v.style(ui.Style { color: .Some(rgb(c)), font: ui.Font.sized(size, 0) })
+    v.text(key, text, st)
+}
+
+fn title(mut v: ui.View<Msg>, key: str, text: str) {
+    let st = v.style(ui.Style { color: .Some(rgb(PRIMARY)), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    v.text(key, text, st)
+}
+
+/// The logo: five rounded bars like a voice waveform.
+fn paint_logo(mut c: ui.canvas.Ctx) {
+    let ink = ui.canvas.StrokeStyle { width: 7.0, ink: rgb(0xffffffu32), caps: ui.CAP_ROUND }
+    let heights: [f32; 5] = [12.0, 28.0, 42.0, 22.0, 10.0]
+    for i in 0..5u64 {
+        let x = 10.0 + i.to_f32() * 12.0
+        let half = heights[i] * 0.5
+        c.line(ui.canvas.Pt.new(x, 34.0 - half), ui.canvas.Pt.new(x, 34.0 + half), ink)
+    }
+}
+
+/// The M3 Expressive loading shape: a soft many-lobed blob that turns and changes its lobes.
+fn paint_blob(mut c: ui.canvas.Ctx, tick: u64) {
+    let t = tick.to_f32() * 0.05
+    let mid = ui.canvas.Pt.new(48.0, 48.0)
+    let swell = 0.5 + 0.5 * std.f32.sin(t * 1.3)
+    for i in 0..72u64 {
+        let a = i.to_f32() * 6.2831855 / 72.0
+        let b = (i + 1u64).to_f32() * 6.2831855 / 72.0
+        let ra = 36.0 + (3.0 + 6.0 * swell) * std.f32.cos(a * 7.0)
+        let rb = 36.0 + (3.0 + 6.0 * swell) * std.f32.cos(b * 7.0)
+        let pa = ui.canvas.Pt.new(mid.x + ra * std.f32.cos(a + t), mid.y + ra * std.f32.sin(a + t))
+        let pb = ui.canvas.Pt.new(mid.x + rb * std.f32.cos(b + t), mid.y + rb * std.f32.sin(b + t))
+        c.tri_solid(mid, pa, pb, rgb(PRIMARY), 0u32)
+    }
+}
+
+/// The M3 Expressive wavy progress line. With `total` under 2 it sweeps instead of filling.
+fn paint_wave(mut c: ui.canvas.Ctx, done: u64, total: u64, tick: u64) {
+    let frac: f32 = if total > 1u64 { std.num.clamp((done.to_f64() / total.to_f64()).to_f32(), 0.05, 1.0) }
+        else { 0.15 + 0.7 * (0.5 - 0.5 * std.f32.cos(tick.to_f32() * 0.06)) }
+    let end = 4.0 + (WAVE_W - 8.0) * frac
+    let phase = tick.to_f32() * 0.35
+    let active = ui.canvas.StrokeStyle { width: 8.0, ink: rgb(ACCENT), caps: ui.CAP_ROUND }
+    let x: f32 = 4.0
+    while x < end {
+        let nx = std.num.min(x + 3.0, end)
+        c.line(ui.canvas.Pt.new(x, 14.0 + 5.0 * std.f32.sin(x * 0.16 - phase)), ui.canvas.Pt.new(nx, 14.0 + 5.0 * std.f32.sin(nx * 0.16 - phase)), active)
+        x = nx
+    }
+    if end + 14.0 < WAVE_W - 4.0 {
+        c.line(ui.canvas.Pt.new(end + 14.0, 14.0), ui.canvas.Pt.new(WAVE_W - 4.0, 14.0), ui.canvas.StrokeStyle { width: 8.0, ink: rgb(TONE_HI), caps: ui.CAP_ROUND })
+    }
+}
+
+// ---------- the window ----------
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style { bg: .Some(rgb(PAGE)), pad: ui.Insets.all(16.0) })
+    let card = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 28.0, pad: ui.Insets.all(16.0) })
+    let fieldst = v.style(ui.Style { bg: .Some(rgb(PAGE)), radius: 22.0, border_w: 1.0, border: .Some(rgb(TONE_HI)), color: .Some(rgb(INK)), pad: ui.Insets.xy(18.0, 10.0), font: ui.Font.sized(14.0, 0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
+        let hero = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x2d2378u32), to: rgb(0x641f63u32) }), radius: 36.0, pad: ui.Insets.all(16.0) })
+        v.row("head", ui.Box { gap: 16.0, align: .Center, style: hero }) { mut v =>
+            let lg = v.style(ui.Style { bg: .Some(rgb(ACCENT)), radius: 24.0, clip_children: true })
+            v.canvas_styled("logo", ui.Size { w: 68.0, h: 68.0 }, lg) { mut c, t => paint_logo(mut c) }
+            v.col("headtxt", ui.Box { gap: 4.0 }) { mut v =>
+                let name = v.style(ui.Style { color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(30.0, ui.FACE_BOLD) })
+                v.text("title", "STT-Blood", name)
+                label(mut v, "sub", "Ucapan jadi teks, di komputer Anda sendiri", 13.0, 0xdcd5ffu32)
+            }
+        }
+        if s.phase == .Running {
+            v.col("busy", ui.Box { gap: 16.0, align: .Center, style: card }) { mut v =>
+                let tick = s.tick
+                let done = s.done
+                let total = s.total
+                let none = v.style(ui.Style {})
+                v.canvas_styled("blob", ui.Size { w: 96.0, h: 96.0 }, none) { mut c, t => paint_blob(mut c, tick) }
+                title(mut v, "st", if total > 1u64 { "Bagian ${done + 1u64} dari ${total}" } else { "Menranskripsi..." })
+                v.canvas_styled("wave", ui.Size { w: WAVE_W, h: 28.0 }, none) { mut c, t => paint_wave(mut c, done, total, tick) }
+                pill(mut v, "cancel", "Batal", .Fixed(140.0), Msg.Cancel)
+            }
+        } else if s.phase != .Done {
+            v.col("c1", ui.Box { gap: 10.0, style: card }) { mut v =>
+                title(mut v, "l1", "File audio (WAV)")
+                v.row("pathrow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.field("src", "Tempel lokasi file di sini", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(44.0) }) { move next => Msg.Src(next) }
+                    pill(mut v, "browse", "Pilih...", .Fixed(96.0), Msg.Browse)
+                }
+                if s.picking { label(mut v, "pk", "Pilih file di jendela yang terbuka.", 12.0, PRIMARY) }
+            }
+            v.col("c2", ui.Box { gap: 10.0, style: card }) { mut v =>
+                title(mut v, "tl", "Bahasa ucapan")
+                v.row("lang", ui.Box { gap: 3.0 }) { mut v =>
+                    chip(mut v, "id", "Indonesia", s.lang == "id", true, false, Msg.Lang("id"))
+                    chip(mut v, "en", "Inggris", s.lang == "en", false, false, Msg.Lang("en"))
+                    chip(mut v, "au", "Otomatis", s.lang == "auto", false, true, Msg.Lang("auto"))
+                }
+                title(mut v, "tm", "Hasil")
+                v.row("task", ui.Box { gap: 3.0 }) { mut v =>
+                    chip(mut v, "same", "Sesuai ucapan", !s.translate, true, false, Msg.Translate(false))
+                    chip(mut v, "toen", "Terjemahkan ke Inggris", s.translate, false, true, Msg.Translate(true))
+                }
+                title(mut v, "tq", "Model")
+                if s.models.len() == 0u64 {
+                    label(mut v, "nomodel", "Belum ada file ggml-*.bin di folder program.", 13.0, ERROR)
+                } else {
+                    v.row("models", ui.Box { gap: 3.0 }) { mut v =>
+                        for i in 0..s.models.len() {
+                            let name = s.models[i].clone()
+                            chip(mut v, name.clone(), name.clone(), s.model == name, i == 0u64, i + 1u64 == s.models.len(), Msg.Model(name.clone()))
+                        }
+                    }
+                }
+            }
+            hero_button(mut v, "start", "Transkripsikan", Msg.Start)
+        } else {
+            v.col("out", ui.Box { h: .Fill, gap: 12.0, style: card }) { mut v =>
+                title(mut v, "rt", "Hasil")
+                v.scroll("result", ui.Box { h: .Fill }) { mut v =>
+                    label(mut v, "body", if s.text.trim().len() == 0u64 { "(tidak ada ucapan yang terbaca)" } else { s.text.clone() }, 17.0, INK)
+                }
+                v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
+                    pill(mut v, "copy", "Salin", .Fill, Msg.Copy)
+                    pill(mut v, "save", "Simpan .txt", .Fill, Msg.Save)
+                }
+            }
+            hero_button(mut v, "again", "Transkripsikan lagi", Msg.Again)
+        }
+        if s.note.len() > 0u64 { label(mut v, "note", s.note.clone(), 13.0, if s.phase == .Failed { ERROR } else { MUTED }) }
+        if s.phase != .Done { v.spacer("push", .Fill, .Fill) }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match msg {
+        .Src(x) => s.src = clean_path(x)
+        .Lang(x) => s.lang = x
+        .Translate(x) => s.translate = x
+        .Model(x) => s.model = x
+        .Browse => {
+            if !s.picking {
+                let out = work_file(s, "pick.txt")
+                remove_file(out.clone())
+                if spawn_self(["pick", out]) { s.picking = true
+                    cmds.send(Msg.Tick) } else { s.note = "Tidak bisa membuka pemilih file." }
+            }
+        }
+        .Start => {
+            if s.phase != .Running {
+                if s.src.len() == 0u64 { s.note = "Pilih file audio dulu." }
+                else if s.model.len() == 0u64 { s.note = "Model belum ada di folder program." }
+                else {
+                    for f in ["progress.txt", "result.txt", "status.txt", "cancel"] { remove_file(work_file(s, f)) }
+                    let model = std.path.join(self_dir(), "ggml-${s.model}.bin")
+                    let task = if s.translate { "translate" } else { "transcribe" }
+                    if spawn_self(["worker", s.work.clone(), model, s.src.clone(), s.lang.clone(), task.clone()]) {
+                        s.phase = .Running
+                        s.note = ""
+                        s.done = 0u64
+                        s.total = 0u64
+                        cmds.send(Msg.Tick)
+                    } else {
+                        s.phase = .Failed
+                        s.note = "Tidak bisa memulai proses transkripsi."
+                    }
+                }
+            }
+        }
+        .Cancel => {
+            write_file(work_file(s, "cancel"), "1")
+            s.note = "Membatalkan setelah bagian ini..."
+        }
+        .Copy => {
+            s.note = if copy_file(work_file(s, "result.txt")) { "Teks disalin." } else { "Tidak bisa menyalin." }
+        }
+        .Save => {
+            let dst = free_name(s.src.clone())
+            if write_file(dst.clone(), s.text.clone()) { s.note = "Disimpan: ${dst}" } else { s.note = "Tidak bisa menyimpan." }
+        }
+        .Again => {
+            s.phase = .Idle
+            s.note = ""
+            s.text = ""
+        }
+        .Tick => {
+            s.tick = s.tick + 1u64
+            if s.picking {
+                let status = read_file(work_file(s, "pick.txt"))
+                if status.len() > 0u64 {
+                    let path = clean_path(status)
+                    if path.len() > 0u64 { s.src = path }
+                    s.picking = false
+                }
+            }
+            if s.phase == .Running { poll(mut s) }
+            if s.picking || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
+        }
+    }
+    move cmds
+}
+
+fn poll(mut s: State) needs { std.sys.Fs } {
+    let p = read_file(work_file(s, "progress.txt")).trim().split(" ")
+    if p.len() == 2u64 {
+        s.done = try { std.num.parse_u64(p[0].clone())? } catch { _ => 0u64 }
+        s.total = try { std.num.parse_u64(p[1].clone())? } catch { _ => 0u64 }
+    }
+    let status = read_file(work_file(s, "status.txt"))
+    if status.len() == 0u64 { return }
+    if status.starts_with("error") {
+        s.phase = .Failed
+        s.note = status
+    } else if exists(work_file(s, "cancel")) {
+        s.phase = .Idle
+        s.note = "Dibatalkan."
+    } else {
+        s.text = read_file(work_file(s, "result.txt"))
+        s.phase = .Done
+        s.note = ""
+    }
+}
+
+// ---------- files and processes ----------
+
+pub fn initial() -> State needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let dir = self_dir()
+    let models: Vec<str> = []
+    for name in ["tiny", "base", "small", "medium"] {
+        if exists(std.path.join(dir.clone(), "ggml-${name}.bin")) { models.push(name.clone()) }
+    }
+    let model = if models.len() > 0u64 { models[0].clone() } else { "" }
+    let work = std.path.join(tmp_dir(), "stt_blood_${std.sys.Process.pid()}")
+    try { std.sys.Fs.make_dir_all(work.clone())? } catch { _ => () }
+    State { models: move models, model: move model, work: move work }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+fn work_file(s: State, name: str) -> str { std.path.join(s.work.clone(), name) }
+
+fn read_file(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+}
+
+fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.write_text(path, text)? } catch { _ => return false }
+    true
+}
+
+fn remove_file(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { _ => () }
+}
+
+/// `AUDIO.txt` next to the recording, or `AUDIO_2.txt` and so on: an existing file is never replaced.
+fn free_name(src: str) -> str needs { std.sys.Fs } {
+    let stem = if src.lower().ends_with(".wav") { src[0u64..src.len() - 4u64].clone() } else { src.clone() }
+    let name = "${stem}.txt"
+    let n: u64 = 2
+    while exists(name.clone()) {
+        name = "${stem}_${n}.txt"
+        n += 1
+    }
+    name
+}
+
+fn clean_path(p: str) -> str {
+    let t = p.trim()
+    if t.len() >= 2u64 && t.byte(0u64) == 34u8 && t.byte(t.len() - 1u64) == 34u8 { return t[1u64..t.len() - 1u64].clone() }
+    t.clone()
+}
+
+fn tmp_dir() -> str needs { std.sys.Env } {
+    let a = std.sys.Env.var("TEMP")
+    if a is .Some(x) { return x }
+    "/tmp"
+}
+
+fn on_windows() -> bool needs { std.sys.Env } {
+    let v = std.sys.Env.var("OS")
+    v is .Some(x) && x == "Windows_NT"
+}
+
+fn self_path_or() -> str needs { std.sys.Process } {
+    try { std.sys.Process.self_path()? } catch { _ => "stt" }
+}
+
+fn self_dir() -> str needs { std.sys.Process } {
+    let me = self_path_or()
+    let cut: u64 = 0
+    for i in 0..me.len() {
+        if me.byte(i) == 47u8 || me.byte(i) == 92u8 { cut = i }
+    }
+    if cut == 0u64 { "." } else { me[0u64..cut].clone() }
+}
+
+/// True for the copy named stt-gui, which opens the window without arguments.
+pub fn is_window_program() -> bool needs { std.sys.Process } {
+    self_path_or().lower().contains("stt-gui")
+}
+
+/// Start another copy of this program with `args`, detached.
+fn spawn_self(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(self_path_or())
+    for a in args { std.sys.arg(mut c, a) }
+    let child = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true })? } catch { _ => return false }
+    match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { value } => true
+        std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
+            std.sys.IoChild.abort(move leftover)
+            false
+        }
+    }
+}
+
+fn powershell(script: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("powershell")
+    for a in ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script.clone()] { std.sys.arg(mut c, a) }
+    let _ = try { std.sys.Process.run(c)? } catch { _ => return false }
+    true
+}
+
+fn copy_file(path: str) -> bool needs { std.sys.Env, std.sys.Process } {
+    if !on_windows() { return false }
+    let p = path.replace("'", "''")
+    powershell("Set-Clipboard -Value (Get-Content -Raw -Encoding UTF8 -LiteralPath '${p}')")
+}
+
+/// `stt pick OUTFILE`: the Windows file chooser; writes the chosen path (or a blank line) to OUTFILE.
+pub fn choose_file(out: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if on_windows() {
+        let o = out.replace("'", "''")
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $$f=New-Object System.Windows.Forms.Form; $$f.TopMost=(1 -eq 1); $$d=New-Object System.Windows.Forms.OpenFileDialog; $$d.Title='Pilih audio'; $$d.Filter='Audio WAV|*.wav|Semua file|*.*'; $$p=' '; if($$d.ShowDialog($$f) -eq 'OK'){$$p=$$d.FileName}; [IO.File]::WriteAllText('${o}',$$p)"
+        let _ = powershell(script)
+        return 0u8
+    }
+    let c = std.sys.command("zenity")
+    std.sys.arg(mut c, "--file-selection")
+    let chosen = try { std.sys.Process.run_status(c)?.stdout.trim().clone() } catch { _ => "" }
+    let _ = write_file(out, if chosen.len() == 0u64 { " " } else { chosen })
+    0u8
+}

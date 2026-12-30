@@ -1,4 +1,4 @@
-/// `stt MODEL.bin AUDIO.wav [--lang id|en|...|auto] [--translate] [--tokens]`
+/// `stt MODEL.bin AUDIO.wav [--lang id|en|...|auto] [--translate] [--tokens]`, or `stt gui` for the window.
 namespace stt
 
 priv struct Options {
@@ -36,14 +36,23 @@ priv fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
     Options { model: files[0].clone(), audio: files[1].clone(), lang: move lang, translate, tokens }
 }
 
-priv fn run(o: Options) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, ModelError, WavError, LangError } {
+/// Transcribes to stdout, or with `work` set, to WORK/result.txt with WORK/progress.txt for the window.
+priv fn run(o: Options, work: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, ModelError, WavError, LangError } {
     let samples = decode_wav(std.sys.Fs.read(o.audio)?)?
     let m = parse_model(std.sys.Fs.read(o.model)?)?
     let s = special_tokens(m.p.n_vocab)
     let language = if o.lang == "auto" { 0 } else { language_token(s, o.lang)? }
+    let gui = work.len() > 0u64
+    let total = (samples.len() + CHUNK_SAMPLES - 1) / CHUNK_SAMPLES
+    let text: Vec<u8> = []
 
     let start: u64 = 0
+    let done: u64 = 0
     while start < samples.len() {
+        if gui {
+            if std.sys.Fs.exists(std.path.join(work, "cancel"))? { return }
+            std.sys.write_text(std.path.join(work, "progress.txt"), "${done} ${total}")?
+        }
         let end = std.num.min(start + CHUNK_SAMPLES, samples.len())
         let chunk = samples.slice(start, end)
         let audio = encode(m, log_mel(chunk, m.filters))?
@@ -51,7 +60,10 @@ priv fn run(o: Options) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fai
             language = detect_language(m, audio, s)?
         }
         let ids = decode(m, audio, language, o.translate)?
-        if o.tokens {
+        if gui {
+            for b in detokenize(m, ids) { text.push(b) }
+            std.sys.Fs.write(std.path.join(work, "result.txt"), text.clone())?
+        } else if o.tokens {
             let line = std.bytes.Bytes.new()
             for id in ids {
                 line.push_u64(id)
@@ -63,42 +75,66 @@ priv fn run(o: Options) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fai
             std.sys.Stdio.write_out(detokenize(m, ids))?
         }
         start = end
+        done += 1
     }
-    if !o.tokens {
+    if !o.tokens && !gui {
         std.sys.Stdio.write_out("\n")?
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let o = parse_args(std.os.args()) catch {
+/// Runs one job and returns the error message, or "" when it finished.
+priv fn job(o: Options, work: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    run(o, work) catch {
+        std.sys.IoError { .. } => return "cannot read the model or audio file"
+        std.Malformed { .. } => return "the model file has a bad tensor name"
+        ModelError { why } => return "model: $why"
+        WavError { why } => return "audio: $why"
+        LangError { code } => return "unknown language code: $code"
+    }
+    ""
+}
+
+/// `stt worker WORK MODEL AUDIO LANG transcribe|translate`: the window's background job.
+priv fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    if args.len() < 6u64 { return 2 }
+    let work = args[1].clone()
+    let o = Options { model: args[2].clone(), audio: args[3].clone(), lang: args[4].clone(), translate: args[5] == "translate", tokens: false }
+    let err = job(o, work)
+    let status = if err.len() == 0u64 { "done".clone() } else { "error: ${err}" }
+    try { std.sys.write_text(std.path.join(work, "status.txt"), status)? } catch { _ => return 1 }
+    0
+}
+
+pub fn main() -> u8 {
+    let args = provide { std.sys.Host } { std.os.args() }
+    // `stt gui [AUDIO.wav]`, or the stt-gui copy with no arguments or with a .wav dropped on it.
+    let gui_copy = provide { std.sys.Host } { is_window_program() }
+    let asked = args.len() > 0u64 && args[0] == "gui"
+    let dropped = gui_copy && args.len() == 1u64 && args[0].lower().ends_with(".wav")
+    if asked || dropped || (gui_copy && args.len() == 0u64) {
+        let src = if dropped { args[0].clone() } else if asked && args.len() > 1u64 { args[1].clone() } else { "" }
+        return provide { std.sys.Host, ui.WindowHost } {
+            let start = initial()
+            start.src = src.clone()
+            ui.run("STT-Blood", 560.0, 760.0, move start, draw, on)
+        }
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks } { command_line(args) }
+}
+
+priv fn command_line(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    if args.len() > 0u64 && args[0] == "worker" { return worker(args) }
+    if args.len() > 2u64 && args[0] == "pick" { return choose_file(args[1].clone()) }
+    let o = parse_args(args) catch {
         UsageError { .. } => {
-            std.sys.Stdio.eprintln("usage: stt MODEL.bin AUDIO.wav [--lang id|en|auto] [--translate]")
+            std.sys.Stdio.eprintln("usage: stt MODEL.bin AUDIO.wav [--lang id|en|auto] [--translate]\n       stt gui")
             return 2
         }
     }
-    provide { std.tasks.PoolTasks } {
-        run(o) catch {
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("error: cannot read the model or audio file")
-                return 1
-            }
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("error: the model file has a bad tensor name")
-                return 1
-            }
-            ModelError { why } => {
-                std.sys.Stdio.eprintln("error: model: $why")
-                return 1
-            }
-            WavError { why } => {
-                std.sys.Stdio.eprintln("error: audio: $why")
-                return 1
-            }
-            LangError { code } => {
-                std.sys.Stdio.eprintln("error: unknown language code: $code")
-                return 1
-            }
-        }
+    let err = job(o, "")
+    if err.len() > 0u64 {
+        std.sys.Stdio.eprintln("error: $err")
+        return 1
     }
     0
 }
