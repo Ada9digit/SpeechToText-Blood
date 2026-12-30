@@ -64,7 +64,7 @@ fn find_ffmpeg(work: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Proces
 }
 
 /// A cut download is kept as `ffmpeg.zip.part` and resumed the next time.
-fn download_ffmpeg(dir: str, work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { WavError } {
+fn download_ffmpeg(dir: str, work: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { WavError } {
     say_stage(work, "Mengunduh FFmpeg, 85 MB, sekali saja...")
     let part = std.path.join(dir.clone(), "ffmpeg.zip.part")
     let get = std.sys.command("curl.exe")
@@ -72,7 +72,10 @@ fn download_ffmpeg(dir: str, work: str) needs { std.sys.Fs, std.sys.Process, std
     if !succeeds(get) { fail WavError { why: "unduhan FFmpeg gagal; coba lagi, akan dilanjutkan" } }
     let out = std.path.join(dir.clone(), "ffmpeg_unpack")
     try { std.sys.Fs.make_dir_all(out.clone())? } catch { _ => fail WavError { why: "tidak bisa membuat folder FFmpeg" } }
-    let tar = std.sys.command("tar")
+    // Windows' own tar reads zip files; a `tar` earlier on the PATH (Git's) does not.
+    let root = std.sys.Env.var("SystemRoot")
+    let tar_path = if root is .Some(r) { std.path.join(r, "System32/tar.exe") } else { "tar" }
+    let tar = std.sys.command(tar_path)
     for a in ["-xf", part.clone(), "-C", out.clone()] { std.sys.arg(mut tar, a) }
     if !succeeds(tar) {
         remove_file(part)
