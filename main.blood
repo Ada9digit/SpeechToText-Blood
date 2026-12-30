@@ -86,7 +86,7 @@ priv fn run(o: Options, work: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.
 priv fn job(o: Options, work: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     run(o, work) catch {
         std.sys.IoError { .. } => return "cannot read the model or audio file"
-        std.Malformed { .. } => return "the model file has a bad tensor name"
+        std.Malformed { .. } => return "the model file is damaged or incomplete; download it again"
         ModelError { why } => return "model: $why"
         WavError { why } => return "audio: $why"
         LangError { code } => return "unknown language code: $code"

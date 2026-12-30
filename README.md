@@ -23,9 +23,10 @@ Ia membuat folder `SpeechToText-Blood` di folder pengguna, mengunduh program dan
 75 MB), lalu membuka jendelanya. Tidak perlu Git, compiler, atau hak administrator.
 
 ```cmd
-mkdir %USERPROFILE%\SpeechToText-Blood & cd /d %USERPROFILE%\SpeechToText-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/stt-gui.exe & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/stt.exe & curl.exe -f -L -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin & start "" stt-gui.exe
+mkdir %USERPROFILE%\SpeechToText-Blood & cd /d %USERPROFILE%\SpeechToText-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/stt-gui.exe & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/stt.exe & curl.exe -f -L -C - --retry 10 --retry-all-errors -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin && start "" stt-gui.exe
 ```
 
+Kalau unduhan model terputus, jalankan baris yang sama lagi: unduhan dilanjutkan.
 Berikutnya cukup klik dua kali `stt-gui.exe` di folder itu. File WAV juga bisa diseret ke atasnya.
 Untuk memperbarui, tutup programnya lalu jalankan baris yang sama lagi. Model lain (`ggml-base.bin`,
 `ggml-small.bin`) yang ditaruh di folder yang sama muncul sebagai pilihan.
