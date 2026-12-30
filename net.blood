@@ -1,0 +1,199 @@
+/// The Whisper encoder and a one-token-at-a-time decoder with cached keys and values.
+namespace stt
+
+priv fn linear(m: Model, x: Mat, name: str) -> Mat needs { std.tasks.Tasks } fails { ModelError } {
+    let y = matmul(x, m.weights[m.id("$name.weight")?])
+    if m.index.contains("$name.bias") {
+        let b = m.id("$name.bias")?
+        for r in 0..y.rows {
+            for c in 0..y.cols {
+                y.data[r * y.cols + c] += m.weights[b].data[c]
+            }
+        }
+    }
+    y
+}
+
+priv fn normalize(mut row: [f32], w: [f32], b: [f32]) {
+    let n = row.len().to_f32()
+    let mean: f32 = 0.0
+    for v in row {
+        mean += v
+    }
+    mean /= n
+    let var: f32 = 0.0
+    for v in row {
+        var += (v - mean) * (v - mean)
+    }
+    let inv = 1.0 / (var / n + 0.00001).sqrt()
+    for i in 0..row.len() {
+        row[i] = (row[i] - mean) * inv * w[i] + b[i]
+    }
+}
+
+priv fn layer_norm(m: Model, x: Mat, name: str) -> Mat fails { ModelError } {
+    let w = m.id("$name.weight")?
+    let b = m.id("$name.bias")?
+    let y = x.clone()
+    for r in 0..y.rows {
+        normalize(mut y.data[r * y.cols..(r + 1) * y.cols], m.weights[w].data, m.weights[b].data)
+    }
+    y
+}
+
+/// Columns `from..from + n` of `x`.
+priv fn columns(x: Mat, from: u64, n: u64) -> Mat {
+    let out = Mat.zeros(x.rows, n)
+    for r in 0..x.rows {
+        for c in 0..n {
+            out.data[r * n + c] = x.data[r * x.cols + from + c]
+        }
+    }
+    out
+}
+
+/// Scaled dot-product attention, head by head.
+priv fn attend(q: Mat, k: Mat, v: Mat, heads: u64) -> Mat needs { std.tasks.Tasks } {
+    let dh = q.cols / heads
+    let scale = 1.0 / dh.to_f32().sqrt()
+    let out = Mat.zeros(q.rows, q.cols)
+    for h in 0..heads {
+        let qh = columns(q, h * dh, dh)
+        let kh = transpose(columns(k, h * dh, dh))
+        let scores = matmul(qh, kh)
+        for i in 0..scores.data.len() {
+            scores.data[i] *= scale
+        }
+        softmax_rows(mut scores)
+        let got = matmul(scores, columns(v, h * dh, dh))
+        for r in 0..got.rows {
+            for c in 0..dh {
+                out.data[r * out.cols + h * dh + c] = got.data[r * dh + c]
+            }
+        }
+    }
+    out
+}
+
+priv fn mlp(m: Model, x: Mat, name: str) -> Mat needs { std.tasks.Tasks } fails { ModelError } {
+    let h = linear(m, x, "$name.0")?
+    gelu_in_place(mut h)
+    linear(m, h, "$name.2")?
+}
+
+/// 1-D convolution over time with kernel 3 and padding 1. `x` is `[time, channels]`.
+priv fn conv1d(m: Model, x: Mat, name: str, stride: u64) -> Mat needs { std.tasks.Tasks } fails { ModelError } {
+    let w = m.id("$name.weight")?
+    let b = m.id("$name.bias")?
+    let channels = x.cols
+    let steps = (x.rows - 1) / stride + 1
+    let cols = Mat.zeros(steps, channels * 3)
+    for t in 0..steps {
+        for k in 0..3u64 {
+            let s = t * stride + k
+            if s >= 1 && s - 1 < x.rows {
+                for c in 0..channels {
+                    cols.data[t * cols.cols + c * 3 + k] = x.data[(s - 1) * channels + c]
+                }
+            }
+        }
+    }
+    let y = matmul(cols, transpose(m.weights[w]))
+    for r in 0..y.rows {
+        for c in 0..y.cols {
+            y.data[r * y.cols + c] += m.weights[b].data[c]
+        }
+    }
+    gelu_in_place(mut y)
+    y
+}
+
+/// `[n_audio_ctx, n_audio_state]` audio features from a log-mel spectrogram.
+pub fn encode(m: Model, mel: Mat) -> Mat needs { std.tasks.Tasks } fails { ModelError } {
+    let first = conv1d(m, mel, "encoder.conv1", 1)?
+    let x = conv1d(m, first, "encoder.conv2", 2)?
+    let pos = m.id("encoder.positional_embedding")?
+    add_in_place(mut x, m.weights[pos])
+    for i in 0..m.p.n_audio_layer {
+        let block = "encoder.blocks.$i"
+        let n = layer_norm(m, x, "$block.attn_ln")?
+        let q = linear(m, n, "$block.attn.query")?
+        let k = linear(m, n, "$block.attn.key")?
+        let v = linear(m, n, "$block.attn.value")?
+        let a = linear(m, attend(q, k, v, m.p.n_audio_head), "$block.attn.out")?
+        add_in_place(mut x, a)
+        let f = mlp(m, layer_norm(m, x, "$block.mlp_ln")?, "$block.mlp")?
+        add_in_place(mut x, f)
+    }
+    layer_norm(m, x, "encoder.ln_post")?
+}
+
+pub struct Layer {
+    /// Self-attention keys and values of the tokens fed so far.
+    pub keys: Mat
+    pub values: Mat
+    /// Cross-attention keys and values, fixed for one audio chunk.
+    pub audio_keys: Mat
+    pub audio_values: Mat
+}
+
+pub struct Decoder {
+    pub layers: Vec<Layer>
+    pub fed: u64
+    /// Token embeddings transposed to `[state, vocab]`, for the output projection.
+    pub unembed: Mat
+}
+
+pub fn new_decoder(m: Model, audio: Mat) -> Decoder needs { std.tasks.Tasks } fails { ModelError } {
+    let layers: Vec<Layer> = []
+    for i in 0..m.p.n_text_layer {
+        let block = "decoder.blocks.$i.cross_attn"
+        layers.push(Layer {
+            keys: Mat.zeros(0, m.p.n_text_state),
+            values: Mat.zeros(0, m.p.n_text_state),
+            audio_keys: linear(m, audio, "$block.key")?,
+            audio_values: linear(m, audio, "$block.value")?,
+        })
+    }
+    let emb = m.id("decoder.token_embedding.weight")?
+    Decoder { layers: move layers, fed: 0, unembed: transpose(m.weights[emb]) }
+}
+
+priv fn append_row(mut a: Mat, row: Mat) {
+    for v in row.data {
+        a.data.push(v)
+    }
+    a.rows += 1
+}
+
+/// Feed one token and return the next-token logits.
+pub fn step(m: Model, mut d: Decoder, token: u64) -> Vec<f32> needs { std.tasks.Tasks } fails { ModelError } {
+    let emb = m.id("decoder.token_embedding.weight")?
+    let pos = m.id("decoder.positional_embedding")?
+    let width = m.p.n_text_state
+    let x = Mat.zeros(1, width)
+    for c in 0..width {
+        x.data[c] = m.weights[emb].data[token * width + c] + m.weights[pos].data[d.fed * width + c]
+    }
+    for i in 0..m.p.n_text_layer {
+        let block = "decoder.blocks.$i"
+        let n = layer_norm(m, x, "$block.attn_ln")?
+        append_row(mut d.layers[i].keys, linear(m, n, "$block.attn.key")?)
+        append_row(mut d.layers[i].values, linear(m, n, "$block.attn.value")?)
+        let q = linear(m, n, "$block.attn.query")?
+        let a = attend(q, d.layers[i].keys, d.layers[i].values, m.p.n_text_head)
+        add_in_place(mut x, linear(m, a, "$block.attn.out")?)
+
+        let cn = layer_norm(m, x, "$block.cross_attn_ln")?
+        let cq = linear(m, cn, "$block.cross_attn.query")?
+        let ca = attend(cq, d.layers[i].audio_keys, d.layers[i].audio_values, m.p.n_text_head)
+        add_in_place(mut x, linear(m, ca, "$block.cross_attn.out")?)
+
+        let f = mlp(m, layer_norm(m, x, "$block.mlp_ln")?, "$block.mlp")?
+        add_in_place(mut x, f)
+    }
+    d.fed += 1
+    let last = layer_norm(m, x, "decoder.ln")?
+    let logits = matmul(last, d.unembed)
+    logits.data.clone()
+}

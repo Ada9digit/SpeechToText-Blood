@@ -1,0 +1,113 @@
+/// Row-major f32 matrices and the few operations Whisper needs.
+namespace stt
+
+pub struct Mat {
+    pub rows: u64
+    pub cols: u64
+    pub data: Vec<f32>
+}
+
+pub fn Mat.zeros(rows: u64, cols: u64) -> Mat {
+    Mat { rows, cols, data: Vec.filled<f32>(rows * cols, 0.0) }
+}
+
+priv fn axpy(mut y: [f32], a: f32, x: [f32]) {
+    for j in 0..y.len() {
+        y[j] += a * x[j]
+    }
+}
+
+/// `out[r][c] += sum_k a[r][k] * b[k][c]`, for the rows held by `out`.
+priv fn mul_rows(a: [f32], b: [f32], first_row: u64, inner: u64, cols: u64, mut out: [f32]) {
+    for i in 0..(out.len() / cols) {
+        let ar = (first_row + i) * inner
+        for k in 0..inner {
+            axpy(mut out[i * cols..(i + 1) * cols], a[ar + k], b[k * cols..(k + 1) * cols])
+        }
+    }
+}
+
+/// Matrix product, split across threads by output rows.
+pub fn matmul(a: Mat, b: Mat) -> Mat needs { std.tasks.Tasks } {
+    assert a.cols == b.rows
+    let out = Mat.zeros(a.rows, b.cols)
+    let inner = a.cols
+    let cols = b.cols
+    let av: [f32] = a.data
+    let bv: [f32] = b.data
+    let group: u64 = 16
+    std.tasks.par_for_chunks_mut<f32>(mut out.data.view_of_mut(), group * cols, { g: u64, mut part: [f32] =>
+        mul_rows(av, bv, g * group, inner, cols, mut part)
+    })
+    out
+}
+
+pub fn transpose(a: Mat) -> Mat {
+    let out = Mat.zeros(a.cols, a.rows)
+    for r in 0..a.rows {
+        for c in 0..a.cols {
+            out.data[c * a.rows + r] = a.data[r * a.cols + c]
+        }
+    }
+    out
+}
+
+pub fn add_in_place(mut a: Mat, b: Mat) {
+    assert a.data.len() == b.data.len()
+    for i in 0..a.data.len() {
+        a.data[i] += b.data[i]
+    }
+}
+
+pub fn gelu_in_place(mut a: Mat) {
+    for i in 0..a.data.len() {
+        a.data[i] = gelu(a.data[i])
+    }
+}
+
+/// Exact GELU, `x * Phi(x)`, using the Abramowitz-Stegun erf approximation (error < 1.5e-7).
+pub fn gelu(x: f32) -> f32 {
+    let z = std.f32.max(x, 0.0 - x) * 0.70710678
+    let t = 1.0 / (1.0 + 0.3275911 * z)
+    let poly = t * (0.254829592 + t * (0.0 - 0.284496736 + t * (1.421413741 + t * (0.0 - 1.453152027 + t * 1.061405429))))
+    let erf = 1.0 - poly * (0.0 - z * z).exp()
+    let signed = if x < 0.0 { 0.0 - erf } else { erf }
+    0.5 * x * (1.0 + signed)
+}
+
+priv fn softmax(mut row: [f32]) {
+    let top = row[0]
+    for v in row {
+        top = std.f32.max(top, v)
+    }
+    let sum: f32 = 0.0
+    for i in 0..row.len() {
+        row[i] = (row[i] - top).exp()
+        sum += row[i]
+    }
+    for i in 0..row.len() {
+        row[i] /= sum
+    }
+}
+
+pub fn softmax_rows(mut a: Mat) {
+    for r in 0..a.rows {
+        softmax(mut a.data[r * a.cols..(r + 1) * a.cols])
+    }
+}
+
+test "matmul multiplies small matrices" {
+    provide { std.tasks.PoolTasks } {
+        let a = Mat { rows: 2, cols: 2, data: [1.0, 2.0, 3.0, 4.0] }
+        let b = Mat { rows: 2, cols: 1, data: [5.0, 6.0] }
+        let c = matmul(a, b)
+        assert c.data[0] == 17.0
+        assert c.data[1] == 39.0
+    }
+}
+
+test "gelu matches known values" {
+    assert gelu(0.0) == 0.0
+    let d = gelu(1.0) - 0.8413447
+    assert d < 0.00001 && d > -0.00001
+}

@@ -1,0 +1,124 @@
+/// Greedy decoding: special tokens, suppression and the transcription loop.
+namespace stt
+
+/// Language codes in Whisper's token order.
+const LANGUAGES: str = "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue"
+
+pub struct LangError {
+    pub code: str
+}
+
+pub struct Special {
+    pub eot: u64
+    pub sot: u64
+    pub translate: u64
+    pub transcribe: u64
+    pub no_timestamps: u64
+    pub multilingual: bool
+}
+
+pub fn special_tokens(n_vocab: u64) -> Special {
+    if n_vocab < 51865 {
+        return Special { eot: 50256, sot: 50257, translate: 50357, transcribe: 50358, no_timestamps: 50362, multilingual: false }
+    }
+    let extra = n_vocab - 51865
+    Special {
+        eot: 50257,
+        sot: 50258,
+        translate: 50358 + extra,
+        transcribe: 50359 + extra,
+        no_timestamps: 50363 + extra,
+        multilingual: true,
+    }
+}
+
+/// Token id of a language code such as `id` or `en`.
+pub fn language_token(s: Special, code: str) -> u64 fails { LangError } {
+    let i: u64 = 0
+    for c in LANGUAGES.split(" ") {
+        if c == code {
+            return s.sot + 1 + i
+        }
+        i += 1
+    }
+    fail LangError { code: code.clone() }
+}
+
+/// Highest logit among text tokens and, when allowed, end-of-text. Timestamps are never produced.
+priv fn pick(logits: [f32], s: Special, first: bool) -> u64 {
+    let best: u64 = 0
+    let score = std.f32.NEG_INFINITY
+    for i in 0..=s.eot {
+        // A transcript may not start with end-of-text or a lone space (token 220).
+        let blocked = first && (i == s.eot || i == 220)
+        if !blocked && logits[i] > score {
+            best = i
+            score = logits[i]
+        }
+    }
+    best
+}
+
+/// Pick the language the model finds most likely for this audio.
+pub fn detect_language(m: Model, audio: Mat, s: Special) -> u64 needs { std.tasks.Tasks } fails { ModelError } {
+    let d = new_decoder(m, audio)?
+    let logits = step(m, mut d, s.sot)?
+    let best = s.sot + 1
+    for i in s.sot + 1..s.translate {
+        if logits[i] > logits[best] {
+            best = i
+        }
+    }
+    best
+}
+
+/// Text token ids for one chunk of encoded audio. `language` is ignored by English-only models.
+pub fn decode(m: Model, audio: Mat, language: u64, translate: bool) -> Vec<u64> needs { std.tasks.Tasks } fails { ModelError } {
+    let s = special_tokens(m.p.n_vocab)
+    let prompt: Vec<u64> = [s.sot]
+    if s.multilingual {
+        prompt.push(language)
+        prompt.push(if translate { s.translate } else { s.transcribe })
+    }
+    prompt.push(s.no_timestamps)
+
+    let d = new_decoder(m, audio)?
+    let logits: Vec<f32> = []
+    for t in prompt {
+        logits = step(m, mut d, t)?
+    }
+    let out: Vec<u64> = []
+    while out.len() < m.p.n_text_ctx / 2 && d.fed < m.p.n_text_ctx {
+        let next = pick(logits, s, out.is_empty())
+        if next == s.eot {
+            break
+        }
+        out.push(next)
+        if d.fed == m.p.n_text_ctx {
+            break
+        }
+        logits = step(m, mut d, next)?
+    }
+    out
+}
+
+/// UTF-8 bytes of a token sequence.
+pub fn detokenize(m: Model, tokens: [u64]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for t in tokens {
+        if t < m.vocab.len() {
+            for b in m.vocab[t] {
+                out.push(b)
+            }
+        }
+    }
+    out
+}
+
+test "language tokens" {
+    let s = special_tokens(51865)
+    let en = language_token(s, "en") catch { LangError { .. } => 0 }
+    let id = language_token(s, "id") catch { LangError { .. } => 0 }
+    assert en == 50259
+    assert id == 50275
+}

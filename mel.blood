@@ -1,0 +1,71 @@
+/// Whisper's log-mel spectrogram: 25 ms Hann windows every 10 ms over 30 s of audio.
+namespace stt
+
+const N_FFT: u64 = 400
+const HOP: u64 = 160
+const N_BINS: u64 = 201
+pub const CHUNK_SAMPLES: u64 = 480000
+pub const N_FRAMES: u64 = 3000
+
+/// One frame: windowed DFT, power, mel filters, log10.
+priv fn frame(audio: [f32], t: u64, window: [f32], cos: [f32], sin: [f32], filters: [f32], mut out: [f32]) {
+    let buf: Vec<f32> = Vec.filled<f32>(N_FFT, 0.0)
+    for n in 0..N_FFT {
+        // Reflect padding of N_FFT / 2 samples at both ends of the 30 s buffer.
+        let q = t * HOP + n
+        let p = if q < 200 { 200 - q } else { q - 200 }
+        let p2 = if p >= CHUNK_SAMPLES { 2 * CHUNK_SAMPLES - 2 - p } else { p }
+        let x = if p2 < audio.len() { audio[p2] } else { 0.0 }
+        buf[n] = x * window[n]
+    }
+    let power: Vec<f32> = Vec.filled<f32>(N_BINS, 0.0)
+    for k in 0..N_BINS {
+        let re: f32 = 0.0
+        let im: f32 = 0.0
+        for n in 0..N_FFT {
+            let j = (k * n) % N_FFT
+            re += buf[n] * cos[j]
+            im += buf[n] * sin[j]
+        }
+        power[k] = re * re + im * im
+    }
+    for m in 0..out.len() {
+        let e: f32 = 0.0
+        for k in 0..N_BINS {
+            e += filters[m * N_BINS + k] * power[k]
+        }
+        out[m] = std.f32.max(e, 0.0000000001).ln() * 0.4342944819
+    }
+}
+
+/// `[N_FRAMES, n_mels]`. `audio` is at most `CHUNK_SAMPLES` long; the rest is silence.
+pub fn log_mel(audio: [f32], filters: Mat) -> Mat needs { std.tasks.Tasks } {
+    assert filters.cols == N_BINS
+    let window: Vec<f32> = []
+    let cos: Vec<f32> = []
+    let sin: Vec<f32> = []
+    for n in 0..N_FFT {
+        let a = std.f32.TAU * n.to_f32() / N_FFT.to_f32()
+        window.push(0.5 - 0.5 * a.cos())
+        cos.push(a.cos())
+        sin.push(a.sin())
+    }
+    let n_mels = filters.rows
+    let out = Mat.zeros(N_FRAMES, n_mels)
+    let w: [f32] = window
+    let c: [f32] = cos
+    let s: [f32] = sin
+    let f: [f32] = filters.data
+    std.tasks.par_for_chunks_mut<f32>(mut out.data.view_of_mut(), n_mels, { t: u64, mut row: [f32] =>
+        frame(audio, t, w, c, s, f, mut row)
+    })
+
+    let top = out.data[0]
+    for v in out.data {
+        top = std.f32.max(top, v)
+    }
+    for i in 0..out.data.len() {
+        out.data[i] = (std.f32.max(out.data[i], top - 8.0) + 4.0) / 4.0
+    }
+    out
+}

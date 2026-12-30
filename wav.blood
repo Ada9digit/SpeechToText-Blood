@@ -1,0 +1,87 @@
+/// RIFF/WAVE decoding to mono 16 kHz samples.
+namespace stt
+
+pub const SAMPLE_RATE: u64 = 16000
+
+pub struct WavError {
+    pub why: str
+}
+
+priv fn le16(d: [u8], at: u64) -> u64 {
+    d[at].to_u64() | (d[at + 1].to_u64() << 8)
+}
+
+priv fn tag(d: [u8], at: u64, a: u8, b: u8, c: u8, e: u8) -> bool {
+    d[at] == a && d[at + 1] == b && d[at + 2] == c && d[at + 3] == e
+}
+
+priv fn pcm16(d: [u8], at: u64) -> f32 {
+    let v = le16(d, at).to_f32()
+    (if v >= 32768.0 { v - 65536.0 } else { v }) / 32768.0
+}
+
+/// Linear interpolation. Good enough for speech; there is no anti-alias filter.
+pub fn resample(x: [f32], from_rate: u64) -> Vec<f32> {
+    let n = x.len() * SAMPLE_RATE / from_rate
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        let pos = i * from_rate
+        let k = pos / SAMPLE_RATE
+        let frac = (pos % SAMPLE_RATE).to_f32() / SAMPLE_RATE.to_f32()
+        let a = x[k]
+        let b = if k + 1 < x.len() { x[k + 1] } else { a }
+        out.push(a + (b - a) * frac)
+    }
+    out
+}
+
+/// Accepts 16-bit PCM and 32-bit float, any channel count and rate.
+pub fn decode_wav(d: [u8]) -> Vec<f32> fails { WavError } {
+    if d.len() < 12 || !tag(d, 0, 'R', 'I', 'F', 'F') || !tag(d, 8, 'W', 'A', 'V', 'E') {
+        fail WavError { why: "not a WAV file" }
+    }
+    let at: u64 = 12
+    let format: u64 = 0
+    let channels: u64 = 0
+    let rate: u64 = 0
+    let bits: u64 = 0
+    while at + 8 <= d.len() {
+        let size = std.bytes.load_u32_le(d, at + 4).to_u64()
+        let body = at + 8
+        let avail = std.num.min(size, d.len() - body)
+        if tag(d, at, 'f', 'm', 't', ' ') && avail >= 16 {
+            format = le16(d, body)
+            channels = le16(d, body + 2)
+            rate = std.bytes.load_u32_le(d, body + 4).to_u64()
+            bits = le16(d, body + 14)
+            // WAVE_FORMAT_EXTENSIBLE keeps the real format in its GUID.
+            if format == 0xfffe && avail >= 26 {
+                format = le16(d, body + 24)
+            }
+        } else if tag(d, at, 'd', 'a', 't', 'a') {
+            let is_int = format == 1 && bits == 16
+            let is_float = format == 3 && bits == 32
+            if channels == 0 || rate == 0 || !(is_int || is_float) { fail WavError { why: "audio must be 16-bit PCM or 32-bit float" } }
+            let width = bits / 8
+            let frames = avail / (width * channels)
+            let mono: Vec<f32> = Vec.with_capacity<f32>(frames)
+            for f in 0..frames {
+                let sum: f32 = 0.0
+                for c in 0..channels {
+                    let p = body + (f * channels + c) * width
+                    sum += if is_int { pcm16(d, p) } else { std.f32.from_bits(std.bytes.load_u32_le(d, p)) }
+                }
+                mono.push(sum / channels.to_f32())
+            }
+            return if rate == SAMPLE_RATE { mono } else { resample(mono, rate) }
+        }
+        at = body + size + (size % 2)
+    }
+    fail WavError { why: "the WAV file has no audio data" }
+}
+
+test "resampling halves the length" {
+    let y = resample([0.0, 1.0, 2.0, 3.0], 32000)
+    assert y.len() == 2
+    assert y[1] == 2.0
+}

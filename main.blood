@@ -1,0 +1,104 @@
+/// `stt MODEL.bin AUDIO.wav [--lang id|en|...|auto] [--translate] [--tokens]`
+namespace stt
+
+priv struct Options {
+    model: str
+    audio: str
+    lang: str
+    translate: bool
+    tokens: bool
+}
+
+priv struct UsageError {}
+
+priv fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
+    let files: Vec<str> = []
+    let lang = "auto"
+    let translate = false
+    let tokens = false
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--lang" && i + 1 < args.len() {
+            lang = args[i + 1].clone()
+            i += 1
+        } else if args[i] == "--translate" {
+            translate = true
+        } else if args[i] == "--tokens" {
+            tokens = true
+        } else if args[i].starts_with("-") {
+            fail UsageError {}
+        } else {
+            files.push(args[i].clone())
+        }
+        i += 1
+    }
+    if files.len() != 2 { fail UsageError {} }
+    Options { model: files[0].clone(), audio: files[1].clone(), lang: move lang, translate, tokens }
+}
+
+priv fn run(o: Options) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, ModelError, WavError, LangError } {
+    let samples = decode_wav(std.sys.Fs.read(o.audio)?)?
+    let m = parse_model(std.sys.Fs.read(o.model)?)?
+    let s = special_tokens(m.p.n_vocab)
+    let language = if o.lang == "auto" { 0 } else { language_token(s, o.lang)? }
+
+    let start: u64 = 0
+    while start < samples.len() {
+        let end = std.num.min(start + CHUNK_SAMPLES, samples.len())
+        let chunk = samples.slice(start, end)
+        let audio = encode(m, log_mel(chunk, m.filters))?
+        if language == 0 && s.multilingual {
+            language = detect_language(m, audio, s)?
+        }
+        let ids = decode(m, audio, language, o.translate)?
+        if o.tokens {
+            let line = std.bytes.Bytes.new()
+            for id in ids {
+                line.push_u64(id)
+                line.push_str(" ")
+            }
+            line.push_str("\n")
+            std.sys.Stdio.write_out(line.view_of())?
+        } else {
+            std.sys.Stdio.write_out(detokenize(m, ids))?
+        }
+        start = end
+    }
+    if !o.tokens {
+        std.sys.Stdio.write_out("\n")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let o = parse_args(std.os.args()) catch {
+        UsageError { .. } => {
+            std.sys.Stdio.eprintln("usage: stt MODEL.bin AUDIO.wav [--lang id|en|auto] [--translate]")
+            return 2
+        }
+    }
+    provide { std.tasks.PoolTasks } {
+        run(o) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: cannot read the model or audio file")
+                return 1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("error: the model file has a bad tensor name")
+                return 1
+            }
+            ModelError { why } => {
+                std.sys.Stdio.eprintln("error: model: $why")
+                return 1
+            }
+            WavError { why } => {
+                std.sys.Stdio.eprintln("error: audio: $why")
+                return 1
+            }
+            LangError { code } => {
+                std.sys.Stdio.eprintln("error: unknown language code: $code")
+                return 1
+            }
+        }
+    }
+    0
+}
