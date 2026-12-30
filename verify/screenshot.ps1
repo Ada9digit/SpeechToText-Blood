@@ -54,4 +54,7 @@ Start-Sleep 4
 Shot 'ui-running'
 Start-Sleep 75
 Shot 'ui-result'
+Click 444 662   # Periksa pembaruan
+Start-Sleep 30
+Shot 'ui-update'
 $app.Kill()

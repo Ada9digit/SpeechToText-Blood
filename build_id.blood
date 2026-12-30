@@ -1,0 +1,4 @@
+/// Written by CI before the build with the commit it comes from. Empty in a developer build.
+namespace stt
+
+pub const BUILD_ID: str = ""

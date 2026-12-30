@@ -4,7 +4,7 @@ namespace stt
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Tick }
+pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Tick }
 
 pub struct State {
     src: str = ""
@@ -20,6 +20,7 @@ pub struct State {
     tick: u64 = 0
     work: str = ""
     picking: bool = false
+    updating: bool = false
 }
 
 const PAGE: u32 = 0x121016u32
@@ -201,6 +202,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.note.len() > 0u64 { label(mut v, "note", s.note.clone(), 13.0, if s.phase == .Failed { ERROR } else { MUTED }) }
         if s.phase != .Done { v.spacer("push", .Fill, .Fill) }
+        v.row("foot", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            label(mut v, "ver", version_text(), 12.0, MUTED)
+            if s.phase != .Running {
+                pill(mut v, "upd", if s.updating { "Memeriksa..." } else { "Periksa pembaruan" }, .Fixed(200.0), Msg.Update)
+            }
+        }
     }
 }
 
@@ -250,6 +257,16 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let dst = free_name(s.src.clone())
             if write_file(dst.clone(), s.text.clone()) { s.note = "Disimpan: ${dst}" } else { s.note = "Tidak bisa menyimpan." }
         }
+        .Update => {
+            if !s.updating && s.phase != .Running {
+                remove_file(work_file(s, "update.txt"))
+                if spawn_self(["update", work_file(s, "update.txt")]) {
+                    s.updating = true
+                    s.note = "Memeriksa versi di GitHub..."
+                    cmds.send(Msg.Tick)
+                } else { s.note = "Tidak bisa memulai pemeriksaan." }
+            }
+        }
         .Again => {
             s.phase = .Idle
             s.note = ""
@@ -266,7 +283,14 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 }
             }
             if s.phase == .Running { poll(mut s) }
-            if s.picking || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
+            if s.updating {
+                let answer = read_file(work_file(s, "update.txt"))
+                if answer.len() > 0u64 {
+                    s.note = answer
+                    s.updating = false
+                }
+            }
+            if s.picking || s.updating || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
         }
     }
     move cmds
@@ -291,6 +315,10 @@ fn poll(mut s: State) needs { std.sys.Fs } {
         s.phase = .Done
         s.note = ""
     }
+}
+
+fn version_text() -> str {
+    if BUILD_ID.len() < 7u64 { "build pengembang" } else { "versi ${BUILD_ID[0u64..7u64]}" }
 }
 
 // ---------- files and processes ----------

@@ -1,0 +1,81 @@
+/// In-app update. Reads the `.info` file published next to each program (`source=<commit>`,
+/// `sha256=<hash>`), downloads what changed with the system `curl`, checks SHA-256 and swaps it in.
+/// The hash guards against a damaged download; trust in the build rests on the GitHub repository.
+namespace stt
+
+pub const RAW_BASE: str = "https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/"
+
+/// The `source` and `sha256` lines of an `.info` file.
+fn parse_info(text: str) -> (str, str) {
+    let source = ""
+    let hash = ""
+    for line in text.split("\n") {
+        let l = line.trim()
+        if l.starts_with("source=") { source = l[7u64..l.len()].clone() }
+        if l.starts_with("sha256=") { hash = l[7u64..l.len()].clone() }
+    }
+    (move source, move hash)
+}
+
+fn curl(args: Vec<str>) -> std.Option<str> needs { std.sys.Process } {
+    let c = std.sys.command("curl.exe")
+    for a in args { std.sys.arg(mut c, a) }
+    let o = try { std.sys.Process.run_status(c)? } catch { _ => return .None }
+    if !(o.status is .Code { code } && code == 0u8) { return .None }
+    .Some(o.stdout.clone())
+}
+
+/// Downloads `name` to `DIR/name.new` and checks its hash.
+fn fetch(dir: str, name: str, hash: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let target = std.path.join(dir, "${name}.new")
+    if curl(["-fsSL", "--retry", "3", "--max-time", "600", "-o", target.clone(), "${RAW_BASE}${name}"]) is .None { return false }
+    let data = try { std.sys.Fs.read(target)? } catch { _ => return false }
+    std.enc.hex_32(std.crypto.sha256(data)) == hash
+}
+
+/// Windows lets a running program be renamed but not overwritten, so the old one moves aside first.
+fn swap(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(dir.clone(), name.clone())
+    let old = std.path.join(dir.clone(), "${name}.old")
+    let new_path = std.path.join(dir, "${name}.new")
+    try { std.sys.Fs.remove(old.clone())? } catch { _ => () }
+    if exists(path.clone()) {
+        try { std.sys.Fs.rename(path.clone(), old.clone())? } catch { _ => return false }
+    }
+    try { std.sys.Fs.rename(new_path, path.clone())? } catch { _ => {
+        try { std.sys.Fs.rename(old.clone(), path.clone())? } catch { _ => () }
+        return false } }
+    try { std.sys.Fs.remove(old)? } catch { _ => () }
+    true
+}
+
+/// Checks for a newer build and installs it next to this program. Returns the message to show.
+pub fn update_now() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !on_windows() { return "Pembaruan otomatis hanya ada di Windows. Di sini: git pull, lalu sh install.sh." }
+    if BUILD_ID.len() == 0u64 { return "Ini build pengembang, jadi tidak bisa dibandingkan." }
+    let dir = self_dir()
+    let changed: Vec<str> = []
+    let newest = ""
+    for name in ["stt.exe", "stt-gui.exe"] {
+        let info = match curl(["-fsSL", "--max-time", "25", "${RAW_BASE}${name}.info"]) {
+            .Some(t) => t
+            .None => return "Tidak bisa menghubungi GitHub. Periksa koneksi internet."
+        }
+        let (source, hash) = parse_info(info)
+        if source.len() == 0u64 || hash.len() == 0u64 { return "Informasi pembaruan tidak dikenali." }
+        if source == BUILD_ID { return "Sudah versi terbaru (${BUILD_ID[0u64..7u64]})." }
+        if !fetch(dir.clone(), name.clone(), hash) { return "Unduhan gagal atau checksum tidak cocok. Tidak ada yang diganti." }
+        changed.push(name.clone())
+        newest = source[0u64..std.num.min(7u64, source.len())].clone()
+    }
+    for name in changed {
+        if !swap(dir.clone(), name.clone()) { return "Tidak bisa mengganti ${name}. Tutup program lain yang memakainya." }
+    }
+    "Diperbarui ke ${newest}. Tutup lalu buka lagi."
+}
+
+test "info file lines" {
+    let (source, hash) = parse_info("source=abc\r\nsha256=123\r\n")
+    assert source == "abc"
+    assert hash == "123"
+}

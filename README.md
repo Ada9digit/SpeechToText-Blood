@@ -28,7 +28,7 @@ mkdir %USERPROFILE%\SpeechToText-Blood & cd /d %USERPROFILE%\SpeechToText-Blood 
 
 Kalau unduhan model terputus, jalankan baris yang sama lagi: unduhan dilanjutkan.
 Berikutnya cukup klik dua kali `stt-gui.exe` di folder itu. File WAV juga bisa diseret ke atasnya.
-Untuk memperbarui, tutup programnya lalu jalankan baris yang sama lagi. Model lain (`ggml-base.bin`,
+Untuk memperbarui, tekan **Periksa pembaruan** di jendela (atau `stt.exe update`), lalu buka lagi. Model lain (`ggml-base.bin`,
 `ggml-small.bin`) yang ditaruh di folder yang sama muncul sebagai pilihan.
 `stt.exe` (untuk terminal) dan `stt-gui.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/`.
 Kalau muncul pesan `VCRUNTIME140.dll` tidak ada: `winget install -e --id Microsoft.VCRedist.2015+.x64`.
@@ -87,6 +87,7 @@ ffmpeg -i masukan.m4a -ar 16000 -ac 1 rekaman.wav
 | `transcribe.blood` | Decoding dan token bahasa |
 | `main.blood` | Perintah baris |
 | `gui.blood` | Jendela (Material 3 Expressive) |
+| `updater.blood` | Pembaruan dari GitHub |
 
 ## Uji
 
