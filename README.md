@@ -1,4 +1,4 @@
-# STT-Blood
+# SpeechToText-Blood
 
 Speech-to-text yang ditulis sepenuhnya dalam [Blood](https://github.com/anomalyco/blood). Model
 [Whisper](https://github.com/openai/whisper) dijalankan langsung oleh kode di repo ini: tanpa C,
@@ -12,18 +12,18 @@ tanpa FFI, tanpa Python, tanpa library tambahan.
 - Blood masih pre-alpha. Repo ini dibuat dengan Blood `0.0.26`; versi lain bisa saja tidak cocok.
 
 <p>
-  <img src="docs/ui-idle.png" width="360" alt="Jendela STT-Blood: pilih file audio, bahasa, dan model">
-  <img src="docs/ui-running.png" width="360" alt="Jendela STT-Blood saat menranskripsi">
+  <img src="docs/ui-idle.png" width="360" alt="Jendela SpeechToText-Blood: pilih file audio, bahasa, dan model">
+  <img src="docs/ui-running.png" width="360" alt="Jendela SpeechToText-Blood saat menranskripsi">
 </p>
 
 ## Pasang
 
 **Windows** 10/11 64-bit. Buka **Command Prompt** (Win+R, ketik `cmd`), lalu tempel satu baris ini.
-Ia membuat folder `STT-Blood` di folder pengguna, mengunduh program dan model `tiny` (sekitar
+Ia membuat folder `SpeechToText-Blood` di folder pengguna, mengunduh program dan model `tiny` (sekitar
 75 MB), lalu membuka jendelanya. Tidak perlu Git, compiler, atau hak administrator.
 
 ```cmd
-mkdir %USERPROFILE%\STT-Blood & cd /d %USERPROFILE%\STT-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/STT-Blood/main/dist/stt-gui.exe & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/STT-Blood/main/dist/stt.exe & curl.exe -f -L -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin & start "" stt-gui.exe
+mkdir %USERPROFILE%\SpeechToText-Blood & cd /d %USERPROFILE%\SpeechToText-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/stt-gui.exe & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/SpeechToText-Blood/main/dist/stt.exe & curl.exe -f -L -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin & start "" stt-gui.exe
 ```
 
 Berikutnya cukup klik dua kali `stt-gui.exe` di folder itu. File WAV juga bisa diseret ke atasnya.
@@ -39,7 +39,7 @@ Blood 0.0.26. Blood di Windows masih eksperimental.
 **Linux** (x86-64 atau arm64) dan **macOS** Apple Silicon:
 
 ```sh
-git clone https://github.com/Ada9digit/STT-Blood && cd STT-Blood
+git clone https://github.com/Ada9digit/SpeechToText-Blood && cd SpeechToText-Blood
 sh install.sh
 ```
 

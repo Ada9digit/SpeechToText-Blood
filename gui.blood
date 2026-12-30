@@ -1,4 +1,4 @@
-/// The STT-Blood window (Blood `ui`), Material 3 Expressive, dark. The transcription runs in a
+/// The SpeechToText-Blood window (Blood `ui`), Material 3 Expressive, dark. The transcription runs in a
 /// second process of this program (`stt worker ...`), so the window never freezes.
 namespace stt
 
@@ -137,7 +137,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.canvas_styled("logo", ui.Size { w: 68.0, h: 68.0 }, lg) { mut c, t => paint_logo(mut c) }
             v.col("headtxt", ui.Box { gap: 4.0 }) { mut v =>
                 let name = v.style(ui.Style { color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(30.0, ui.FACE_BOLD) })
-                v.text("title", "STT-Blood", name)
+                v.text("title", "SpeechToText-Blood", name)
                 label(mut v, "sub", "Ucapan jadi teks, di komputer Anda sendiri", 13.0, 0xdcd5ffu32)
             }
         }
