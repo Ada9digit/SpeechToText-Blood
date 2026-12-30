@@ -77,11 +77,11 @@ jobs:
       - name: "stt update replaces an older build with the published one"
         run: |
           mkdir -p "$RUNNER_TEMP/upd" && cp stt.exe stt-gui.exe "$RUNNER_TEMP/upd/"
-          "$RUNNER_TEMP/upd/stt.exe" update 2>&1 | tee update.log
-          grep -q "Diperbarui" update.log
+          "$RUNNER_TEMP/upd/stt.exe" update 2>&1 | tee "$RUNNER_TEMP/update.log"
+          grep -q "Diperbarui" "$RUNNER_TEMP/update.log"
           for f in stt.exe stt-gui.exe; do
             want=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/dist/$f.info" | tr -d '\r' | sed -n 's/^sha256=//p')
-            test "$(sha256sum "$RUNNER_TEMP/upd/$f" | cut -d' ' -f1)" = "$want"
+            test "$(sha256sum < "$RUNNER_TEMP/upd/$f" | cut -d' ' -f1)" = "$want"
           done
       - name: The window opens and transcribes (screenshots)
         shell: pwsh
@@ -97,6 +97,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -q -- build_id.blood
           git add -f docs/*.png || exit 0
+          git diff --cached --quiet && exit 0
           git commit -m "docs: window screenshots [skip ci]" && git push origin HEAD:gui
       - name: DLLs that stt.exe needs
         run: |
