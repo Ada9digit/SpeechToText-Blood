@@ -1,4 +1,5 @@
-# Opens stt-gui.exe in $Dir, clicks "Transkripsikan", and saves the window in three states to docs/.
+# Opens stt-gui.exe in $Dir, chooses the audio with "Pilih...", clicks "Transkripsikan", and saves
+# screenshots to docs/. Fails if the file chooser does not hand the path back.
 param([string]$Dir)
 $ErrorActionPreference = 'Stop'
 Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null
@@ -16,7 +17,7 @@ public static class W {
 }
 "@
 New-Item -ItemType Directory -Force docs | Out-Null
-$app = Start-Process -FilePath "$Dir\stt-gui.exe" -ArgumentList "$Dir\rekaman.wav" -PassThru
+$app = Start-Process -FilePath "$Dir\stt-gui.exe" -PassThru
 Start-Sleep 8
 $app.Refresh()
 if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw 'the window did not open' }
@@ -28,11 +29,27 @@ function Shot($name) {
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size)
   $b.Save("$PWD\docs\$name.png"); $g.Dispose(); $b.Dispose()
 }
+function Click($x, $y) {
+  $p = New-Object W+P; $p.X = $x; $p.Y = $y
+  [W]::ClientToScreen($h, [ref]$p) | Out-Null
+  [W]::SetCursorPos($p.X, $p.Y) | Out-Null; Start-Sleep 1
+  [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+Add-Type -AssemblyName System.Windows.Forms
+[Drawing.Icon]::ExtractAssociatedIcon("$Dir\stt-gui.exe").ToBitmap().Save("$PWD\docs\ui-exe-icon.png")
+
+Click 480 193   # Pilih...
+Start-Sleep 8
+$screen = New-Object Drawing.Bitmap 1920, 1080
+$g = [Drawing.Graphics]::FromImage($screen); $g.CopyFromScreen(0, 0, 0, 0, $screen.Size)
+$screen.Save("$PWD\docs\ui-dialog.png"); $g.Dispose(); $screen.Dispose()
+[Windows.Forms.SendKeys]::SendWait("$Dir\rekaman.wav{ENTER}")
+Start-Sleep 5
 Shot 'ui-idle'
-$p = New-Object W+P; $p.X = 280; $p.Y = 552
-[W]::ClientToScreen($h, [ref]$p) | Out-Null
-[W]::SetCursorPos($p.X, $p.Y) | Out-Null; Start-Sleep 1
-[W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+$picked = Get-Content -Raw "$env:TEMP\stt_blood_$($app.Id)\pick.txt" -ErrorAction SilentlyContinue
+if ("$picked".Trim() -ne "$Dir\rekaman.wav") { throw "the file chooser returned '$picked'" }
+
+Click 280 552   # Transkripsikan
 Start-Sleep 4
 Shot 'ui-running'
 Start-Sleep 75

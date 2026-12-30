@@ -29,6 +29,37 @@ jobs:
         run: |
           python -m pip install -q openai-whisper
           python verify/compare.py ./stt.exe
+      - name: App icon (Explorer, taskbar)
+        run: |
+          curl -fsSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          ./rcedit.exe stt.exe --set-icon assets/icon.ico --set-version-string FileDescription "SpeechToText-Blood" --set-version-string ProductName "SpeechToText-Blood"
+      - name: Title-bar icon (group icon with id 1, which the window loads)
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          "$PY" -m pip install -q pefile
+          "$PY" - <<'PYEOF'
+          import ctypes, pefile
+          pe = pefile.PE("stt.exe")
+          grp = None
+          for e in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+              if e.id == 14:
+                  n = e.directory.entries[0]
+                  print("group icon id", n.id)
+                  l = n.directory.entries[0]
+                  d = l.data.struct
+                  grp = pe.get_data(d.OffsetToData, d.Size)
+          pe.close()
+          assert grp, "no group icon found"
+          k = ctypes.windll.kernel32
+          k.BeginUpdateResourceW.restype = ctypes.c_void_p
+          k.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort, ctypes.c_char_p, ctypes.c_ulong]
+          h = k.BeginUpdateResourceW("stt.exe", False)
+          assert h, "BeginUpdateResource failed"
+          ok = k.UpdateResourceW(h, 14, 1, 1033, grp, len(grp))
+          assert ok, "UpdateResource failed"
+          assert k.EndUpdateResourceW(ctypes.c_void_p(h), False), "EndUpdateResource failed"
+          print("group icon id 1 written", len(grp), "bytes")
+          PYEOF
       - name: stt-gui.exe (the same program, without a console window)
         run: |
           cp stt.exe stt-gui.exe
