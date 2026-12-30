@@ -11,19 +11,26 @@ tanpa FFI, tanpa Python, tanpa library tambahan.
 - **Belum diuji dengan model asli dan suara sungguhan.**
 - Blood masih pre-alpha. Repo ini dibuat dengan Blood `0.0.26`; versi lain bisa saja tidak cocok.
 
+<p>
+  <img src="docs/ui-idle.png" width="360" alt="Jendela STT-Blood: pilih file audio, bahasa, dan model">
+  <img src="docs/ui-running.png" width="360" alt="Jendela STT-Blood saat menranskripsi">
+</p>
+
 ## Pasang
 
 **Windows** 10/11 64-bit. Buka **Command Prompt** (Win+R, ketik `cmd`), lalu tempel satu baris ini.
-Ia membuat folder `STT-Blood` di folder pengguna, lalu mengunduh `stt.exe` dan model `tiny`
-(sekitar 75 MB). Tidak perlu Git, compiler, atau hak administrator.
+Ia membuat folder `STT-Blood` di folder pengguna, mengunduh program dan model `tiny` (sekitar
+75 MB), lalu membuka jendelanya. Tidak perlu Git, compiler, atau hak administrator.
 
 ```cmd
-mkdir %USERPROFILE%\STT-Blood & cd /d %USERPROFILE%\STT-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/STT-Blood/main/dist/stt.exe & curl.exe -f -L -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin & stt.exe
+mkdir %USERPROFILE%\STT-Blood & cd /d %USERPROFILE%\STT-Blood & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/STT-Blood/main/dist/stt-gui.exe & curl.exe -f -L -O https://raw.githubusercontent.com/Ada9digit/STT-Blood/main/dist/stt.exe & curl.exe -f -L -O https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin & start "" stt-gui.exe
 ```
 
-Baris terakhir keluarannya cara pakai. Untuk memperbarui, jalankan baris yang sama lagi.
-`stt.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/stt.exe.info`. Kalau muncul pesan
-`VCRUNTIME140.dll` tidak ada: `winget install -e --id Microsoft.VCRedist.2015+.x64`.
+Berikutnya cukup klik dua kali `stt-gui.exe` di folder itu. File WAV juga bisa diseret ke atasnya.
+Untuk memperbarui, tutup programnya lalu jalankan baris yang sama lagi. Model lain (`ggml-base.bin`,
+`ggml-small.bin`) yang ditaruh di folder yang sama muncul sebagai pilihan.
+`stt.exe` (untuk terminal) dan `stt-gui.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/`.
+Kalau muncul pesan `VCRUNTIME140.dll` tidak ada: `winget install -e --id Microsoft.VCRedist.2015+.x64`.
 
 Membangun sendiri di Windows (opsional, butuh `git` dan `winget`): `git clone`, lalu `install.cmd`.
 Skrip itu memasang Clang, Visual Studio Build Tools (beberapa GB, minta izin administrator) dan
@@ -78,6 +85,7 @@ ffmpeg -i masukan.m4a -ar 16000 -ac 1 rekaman.wav
 | `net.blood` | Encoder dan decoder Whisper |
 | `transcribe.blood` | Decoding dan token bahasa |
 | `main.blood` | Perintah baris |
+| `gui.blood` | Jendela (Material 3 Expressive) |
 
 ## Uji
 

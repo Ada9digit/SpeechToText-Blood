@@ -116,7 +116,7 @@ pub fn main() -> u8 {
         return provide { std.sys.Host, ui.WindowHost } {
             let start = initial()
             start.src = src.clone()
-            ui.run("STT-Blood", 560.0, 760.0, move start, draw, on)
+            ui.run("STT-Blood", 560.0, 640.0, move start, draw, on)
         }
     }
     provide { std.sys.Host, std.tasks.PoolTasks } { command_line(args) }
