@@ -1,0 +1,28 @@
+name: install
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.cmd
+        shell: cmd
+        run: install.cmd nomodel
+      - name: stt.exe starts
+        shell: cmd
+        run: |
+          stt.exe
+          if %errorlevel% neq 2 exit /b 1
+          "%LOCALAPPDATA%\Programs\Blood\bin\blood.exe" test
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh
+        run: sh install.sh nomodel
+      - name: tests
+        run: |
+          code=0; ./stt || code=$?; test "$code" -eq 2
+          "$HOME/.blood/bin/blood" test

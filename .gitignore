@@ -10,3 +10,7 @@
 *.bin
 *.wav
 __pycache__/
+stt
+stt.exe
+*.pdb
+*.part

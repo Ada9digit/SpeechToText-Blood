@@ -11,20 +11,39 @@ tanpa FFI, tanpa Python, tanpa library tambahan.
 - **Belum diuji dengan model asli dan suara sungguhan.**
 - Blood masih pre-alpha. Repo ini dibuat dengan Blood `0.0.26`; versi lain bisa saja tidak cocok.
 
+## Pasang
+
+Semua dipasang dari terminal. Skrip memasang Clang dan Blood 0.0.26 bila belum ada, membangun
+program, lalu mengunduh model `tiny`.
+
+**Windows** (64-bit, Command Prompt, butuh `git` dan `winget`):
+
+```bat
+git clone https://github.com/Ada9digit/blood-stt
+cd blood-stt
+install.cmd
+```
+
+Di Windows skrip juga memasang Visual Studio Build Tools (C++), ukurannya beberapa GB dan Windows
+akan meminta izin administrator. Installer resmi Blood dijalankan lewat PowerShell dengan
+`-ExecutionPolicy Bypass`, hanya untuk proses itu. Blood di Windows masih eksperimental.
+
+**Linux** (x86-64 atau arm64) dan **macOS** Apple Silicon:
+
+```sh
+git clone https://github.com/Ada9digit/blood-stt && cd blood-stt
+sh install.sh
+```
+
+Model lain: `install.cmd base` atau `sh install.sh small`. Tanpa unduh model: tambahkan `nomodel`.
+
 ## Pakai
 
-Butuh Blood 0.0.26 dan Clang 16+.
-
-```sh
-blood build -o stt
+```bat
+stt.exe ggml-tiny.bin rekaman.wav --lang id
 ```
 
-Unduh `ggml-tiny.bin` (multibahasa) dari
-<https://huggingface.co/ggerganov/whisper.cpp>, lalu:
-
-```sh
-./stt ggml-tiny.bin rekaman.wav --lang id
-```
+Di Linux dan macOS: `./stt ggml-tiny.bin rekaman.wav --lang id`
 
 | Opsi | Arti |
 |---|---|
