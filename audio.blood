@@ -1,0 +1,94 @@
+/// Anything that is not a plain WAV (mp3, m4a, ogg/opus voice notes, flac, video files) is first
+/// turned into 16 kHz mono WAV by FFmpeg. On Windows, FFmpeg is downloaded once when it is missing.
+namespace stt
+
+const FFMPEG_URL: str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip"
+
+/// Samples of any audio or video file. `work` is the window's folder, or "" on the command line.
+pub fn load_samples(path: str, work: str) -> Vec<f32> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, WavError } {
+    let data = std.sys.Fs.read(path.clone())?
+    if data.len() > 12u64 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' {
+        // A WAV our reader understands needs no FFmpeg; other encodings fall through to it.
+        let direct = try { decode_wav(data)? } catch { _ => [] }
+        if direct.len() > 0u64 { return direct }
+    }
+    let ffmpeg = find_ffmpeg(work.clone())?
+    say_stage(work.clone(), "Mengubah format audio...")
+    let folder = if work.len() > 0u64 { work.clone() } else { tmp_dir() }
+    let wav = std.path.join(folder, "stt_input_${std.sys.Process.pid()}.wav")
+    let c = std.sys.command(ffmpeg)
+    for a in ["-nostdin", "-v", "error", "-y", "-i", path.clone(), "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav.clone()] { std.sys.arg(mut c, a) }
+    if !succeeds(c) { fail WavError { why: "FFmpeg tidak bisa membaca file ini" } }
+    let samples = decode_wav(std.sys.Fs.read(wav.clone())?)?
+    remove_file(wav)
+    say_stage(work, "")
+    samples
+}
+
+fn say_stage(work: str, text: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if work.len() > 0u64 {
+        let _ = write_file(std.path.join(work, "stage.txt"), text.clone())
+    } else if text.len() > 0u64 {
+        std.sys.Stdio.eprintln("$text")
+    }
+}
+
+fn succeeds(c: std.sys.Command) -> bool needs { std.sys.Process } {
+    let o = try { std.sys.Process.run_status(c)? } catch { _ => return false }
+    o.status is .Code { code } && code == 0u8
+}
+
+/// Next to the program, the copy AnimeUp downloaded, the PATH, and last a download.
+fn find_ffmpeg(work: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { WavError } {
+    if !on_windows() {
+        let c = std.sys.command("ffmpeg")
+        std.sys.arg(mut c, "-version")
+        if succeeds(c) { return "ffmpeg" }
+        fail WavError { why: "pasang ffmpeg dulu untuk file selain WAV" }
+    }
+    let dir = self_dir()
+    let near = std.path.join(dir.clone(), "ffmpeg/ffmpeg.exe")
+    if exists(near.clone()) { return near }
+    let beside = std.path.join(dir.clone(), "ffmpeg.exe")
+    if exists(beside.clone()) { return beside }
+    let home = std.sys.Env.var("USERPROFILE")
+    if home is .Some(h) {
+        let animeup = std.path.join(h, "AnimeUp/ffmpeg.exe")
+        if exists(animeup.clone()) { return animeup }
+    }
+    let c = std.sys.command("ffmpeg")
+    std.sys.arg(mut c, "-version")
+    if succeeds(c) { return "ffmpeg" }
+    download_ffmpeg(dir, work)?
+    near
+}
+
+/// A cut download is kept as `ffmpeg.zip.part` and resumed the next time.
+fn download_ffmpeg(dir: str, work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { WavError } {
+    say_stage(work, "Mengunduh FFmpeg, 85 MB, sekali saja...")
+    let part = std.path.join(dir.clone(), "ffmpeg.zip.part")
+    let get = std.sys.command("curl.exe")
+    for a in ["-fsSL", "-C", "-", "--retry", "20", "--retry-all-errors", "-o", part.clone(), FFMPEG_URL] { std.sys.arg(mut get, a) }
+    if !succeeds(get) { fail WavError { why: "unduhan FFmpeg gagal; coba lagi, akan dilanjutkan" } }
+    let out = std.path.join(dir.clone(), "ffmpeg_unpack")
+    try { std.sys.Fs.make_dir_all(out.clone())? } catch { _ => fail WavError { why: "tidak bisa membuat folder FFmpeg" } }
+    let tar = std.sys.command("tar")
+    for a in ["-xf", part.clone(), "-C", out.clone()] { std.sys.arg(mut tar, a) }
+    if !succeeds(tar) {
+        remove_file(part)
+        fail WavError { why: "file FFmpeg rusak; coba lagi" }
+    }
+    // The zip holds one folder with bin/ inside: ffmpeg.exe and its DLLs.
+    let bin = ""
+    let entries = try { std.sys.Fs.list(out.clone())? } catch { _ => fail WavError { why: "isi FFmpeg tidak dikenali" } }
+    for e in entries {
+        let candidate = std.path.join(out.clone(), "${e.name}/bin")
+        if exists(std.path.join(candidate.clone(), "ffmpeg.exe")) { bin = candidate }
+    }
+    if bin.len() == 0u64 { fail WavError { why: "isi FFmpeg tidak dikenali" } }
+    try { std.sys.Fs.rename(bin, std.path.join(dir.clone(), "ffmpeg"))? } catch { _ => fail WavError { why: "tidak bisa memasang FFmpeg" } }
+    remove_file(part)
+    let clean = std.sys.command("cmd")
+    for a in ["/c", "rmdir", "/s", "/q", out.replace("/", "\\")] { std.sys.arg(mut clean, a) }
+    let _ = succeeds(clean)
+}

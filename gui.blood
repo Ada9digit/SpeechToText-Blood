@@ -4,7 +4,7 @@ namespace stt
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Tick }
+pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Tick }
 
 pub struct State {
     src: str = ""
@@ -21,6 +21,7 @@ pub struct State {
     work: str = ""
     picking: bool = false
     updating: bool = false
+    stage: str = ""
 }
 
 const PAGE: u32 = 0x121016u32
@@ -149,13 +150,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let total = s.total
                 let none = v.style(ui.Style {})
                 v.canvas_styled("blob", ui.Size { w: 96.0, h: 96.0 }, none) { mut c, t => paint_blob(mut c, tick) }
-                title(mut v, "st", if total > 1u64 { "Bagian ${done + 1u64} dari ${total}" } else { "Menranskripsi..." })
+                title(mut v, "st", if s.stage.len() > 0u64 { s.stage.clone() } else if total > 1u64 { "Bagian ${done + 1u64} dari ${total}" } else { "Menranskripsi..." })
                 v.canvas_styled("wave", ui.Size { w: WAVE_W, h: 28.0 }, none) { mut c, t => paint_wave(mut c, done, total, tick) }
                 pill(mut v, "cancel", "Batal", .Fixed(140.0), Msg.Cancel)
             }
         } else if s.phase != .Done {
             v.col("c1", ui.Box { gap: 10.0, style: card }) { mut v =>
-                title(mut v, "l1", "File audio (WAV)")
+                title(mut v, "l1", "File audio atau video")
                 v.row("pathrow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     v.field("src", "Tempel lokasi file di sini", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(44.0) }) { move next => Msg.Src(next) }
                     pill(mut v, "browse", "Pilih...", .Fixed(96.0), Msg.Browse)
@@ -203,10 +204,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.note.len() > 0u64 { label(mut v, "note", s.note.clone(), 13.0, if s.phase == .Failed { ERROR } else { MUTED }) }
         if s.phase != .Done { v.spacer("push", .Fill, .Fill) }
         v.row("foot", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            label(mut v, "ver", version_text(), 12.0, MUTED)
             if s.phase != .Running {
                 pill(mut v, "upd", if s.updating { "Memeriksa..." } else { "Periksa pembaruan" }, .Fixed(200.0), Msg.Update)
+            } else {
+                v.spacer("noupd", .Hug, .Hug)
             }
+            label(mut v, "ver", version_text(), 12.0, MUTED)
+            pill(mut v, "close", "Tutup", .Fixed(120.0), Msg.Close)
         }
     }
 }
@@ -230,7 +234,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 if s.src.len() == 0u64 { s.note = "Pilih file audio dulu." }
                 else if s.model.len() == 0u64 { s.note = "Model belum ada di folder program." }
                 else {
-                    for f in ["progress.txt", "result.txt", "status.txt", "cancel"] { remove_file(work_file(s, f)) }
+                    for f in ["progress.txt", "result.txt", "status.txt", "stage.txt", "cancel"] { remove_file(work_file(s, f)) }
                     let model = std.path.join(self_dir(), "ggml-${s.model}.bin")
                     let task = if s.translate { "translate" } else { "transcribe" }
                     if spawn_self(["worker", s.work.clone(), model, s.src.clone(), s.lang.clone(), task.clone()]) {
@@ -257,6 +261,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let dst = free_name(s.src.clone())
             if write_file(dst.clone(), s.text.clone()) { s.note = "Disimpan: ${dst}" } else { s.note = "Tidak bisa menyimpan." }
         }
+        .Close => cmds.push(ui.Effect.Quit)
         .Update => {
             if !s.updating && s.phase != .Running {
                 remove_file(work_file(s, "update.txt"))
@@ -297,6 +302,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 }
 
 fn poll(mut s: State) needs { std.sys.Fs } {
+    s.stage = read_file(work_file(s, "stage.txt"))
     let p = read_file(work_file(s, "progress.txt")).trim().split(" ")
     if p.len() == 2u64 {
         s.done = try { std.num.parse_u64(p[0].clone())? } catch { _ => 0u64 }
@@ -356,7 +362,12 @@ fn remove_file(path: str) needs { std.sys.Fs } {
 
 /// `AUDIO.txt` next to the recording, or `AUDIO_2.txt` and so on: an existing file is never replaced.
 fn free_name(src: str) -> str needs { std.sys.Fs } {
-    let stem = if src.lower().ends_with(".wav") { src[0u64..src.len() - 4u64].clone() } else { src.clone() }
+    let cut = src.len()
+    for i in 0..src.len() {
+        if src.byte(i) == 46u8 { cut = i }
+        if src.byte(i) == 47u8 || src.byte(i) == 92u8 { cut = src.len() }
+    }
+    let stem = src[0u64..cut].clone()
     let name = "${stem}.txt"
     let n: u64 = 2
     while exists(name.clone()) {
@@ -432,7 +443,7 @@ fn copy_file(path: str) -> bool needs { std.sys.Env, std.sys.Process } {
 pub fn choose_file(out: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if on_windows() {
         let o = out.replace("'", "''")
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $$f=New-Object System.Windows.Forms.Form; $$f.TopMost=(1 -eq 1); $$d=New-Object System.Windows.Forms.OpenFileDialog; $$d.Title='Pilih audio'; $$d.Filter='Audio WAV|*.wav|Semua file|*.*'; $$p=' '; if($$d.ShowDialog($$f) -eq 'OK'){$$p=$$d.FileName}; [IO.File]::WriteAllText('${o}',$$p)"
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $$f=New-Object System.Windows.Forms.Form; $$f.TopMost=(1 -eq 1); $$d=New-Object System.Windows.Forms.OpenFileDialog; $$d.Title='Pilih audio'; $$d.Filter='Audio dan video|*.wav;*.mp3;*.m4a;*.aac;*.ogg;*.opus;*.flac;*.wma;*.amr;*.3gp;*.mp4;*.mkv;*.mov;*.webm|Semua file|*.*'; $$p=' '; if($$d.ShowDialog($$f) -eq 'OK'){$$p=$$d.FileName}; [IO.File]::WriteAllText('${o}',$$p)"
         let _ = powershell(script)
         return 0u8
     }

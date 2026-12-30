@@ -27,7 +27,7 @@ mkdir %USERPROFILE%\SpeechToText-Blood & cd /d %USERPROFILE%\SpeechToText-Blood 
 ```
 
 Kalau unduhan model terputus, jalankan baris yang sama lagi: unduhan dilanjutkan.
-Berikutnya cukup klik dua kali `stt-gui.exe` di folder itu. File WAV juga bisa diseret ke atasnya.
+Berikutnya cukup klik dua kali `stt-gui.exe` di folder itu. File audio atau video juga bisa diseret ke atasnya.
 Untuk memperbarui, tekan **Periksa pembaruan** di jendela (atau `stt.exe update`), lalu buka lagi. Model lain (`ggml-base.bin`,
 `ggml-small.bin`) yang ditaruh di folder yang sama muncul sebagai pilihan.
 `stt.exe` (untuk terminal) dan `stt-gui.exe` dibuat oleh GitHub Actions; checksum-nya ada di `dist/`.
@@ -50,7 +50,7 @@ Model lain: `sh install.sh small` atau `install.cmd base`. Tanpa unduh model: ta
 ## Pakai
 
 ```bat
-stt.exe ggml-tiny.bin rekaman.wav --lang id
+stt.exe ggml-tiny.bin rekaman.mp3 --lang id
 ```
 
 Di Linux dan macOS: `./stt ggml-tiny.bin rekaman.wav --lang id`
@@ -61,12 +61,10 @@ Di Linux dan macOS: `./stt ggml-tiny.bin rekaman.wav --lang id`
 | `--translate` | Terjemahkan ke bahasa Inggris. |
 | `--tokens` | Cetak id token, bukan teks. |
 
-Audio harus WAV (PCM 16-bit atau float 32-bit). Berapa pun jumlah kanal dan sample rate akan
-diubah ke mono 16 kHz. Untuk format lain:
-
-```sh
-ffmpeg -i masukan.m4a -ar 16000 -ac 1 rekaman.wav
-```
+File bisa berupa WAV, MP3, M4A, OGG/Opus (pesan suara), FLAC, atau video (MP4, MKV). WAV dibaca
+langsung; format lain diubah dulu oleh FFmpeg. Di Windows, kalau FFmpeg belum ada (dan belum pernah
+diunduh AnimeUp), program mengunduhnya sekali (85 MB) ke folder `ffmpeg` di sebelahnya. Di Linux
+dan macOS pasang `ffmpeg` sendiri.
 
 ## Batasan
 
@@ -81,6 +79,7 @@ ffmpeg -i masukan.m4a -ar 16000 -ac 1 rekaman.wav
 |---|---|
 | `ggml.blood` | Pembaca file model |
 | `wav.blood` | Pembaca WAV dan resampling |
+| `audio.blood` | Format lain lewat FFmpeg |
 | `mel.blood` | Log-mel spectrogram |
 | `tensor.blood` | Operasi matriks, paralel per baris |
 | `net.blood` | Encoder dan decoder Whisper |

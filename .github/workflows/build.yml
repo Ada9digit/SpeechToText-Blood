@@ -74,6 +74,16 @@ jobs:
               f.seek(pe + 24 + 68); assert struct.unpack("<H", f.read(2))[0] == 3
               f.seek(pe + 24 + 68); f.write(struct.pack("<H", 2))
           PY
+      - name: An mp3 is read (FFmpeg is downloaded once)
+        run: |
+          mkdir -p "$RUNNER_TEMP/mp3" && cp stt.exe "$RUNNER_TEMP/mp3/"
+          python -m pip install -q lameenc
+          python verify/make_demo.py "$RUNNER_TEMP/mp3"
+          python verify/to_mp3.py "$RUNNER_TEMP/mp3/rekaman.wav" "$RUNNER_TEMP/mp3/suara.mp3"
+          cd "$RUNNER_TEMP/mp3"
+          ./stt.exe ggml-tiny.bin suara.mp3 --lang id --tokens > tokens.txt
+          test -s tokens.txt
+          ls ffmpeg/ffmpeg.exe || echo "used an ffmpeg that was already installed: $(command -v ffmpeg)"
       - name: "stt update replaces an older build with the published one"
         run: |
           mkdir -p "$RUNNER_TEMP/upd" && cp stt.exe stt-gui.exe "$RUNNER_TEMP/upd/"

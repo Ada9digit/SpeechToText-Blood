@@ -1,4 +1,4 @@
-/// `stt MODEL.bin AUDIO.wav [--lang id|en|...|auto] [--translate] [--tokens]`, or `stt gui` for the window.
+/// `stt MODEL.bin AUDIO [--lang id|en|...|auto] [--translate] [--tokens]`, or `stt gui` for the window.
 namespace stt
 
 priv struct Options {
@@ -37,8 +37,8 @@ priv fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
 }
 
 /// Transcribes to stdout, or with `work` set, to WORK/result.txt with WORK/progress.txt for the window.
-priv fn run(o: Options, work: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, ModelError, WavError, LangError } {
-    let samples = decode_wav(std.sys.Fs.read(o.audio)?)?
+priv fn run(o: Options, work: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, ModelError, WavError, LangError } {
+    let samples = load_samples(o.audio.clone(), work.clone())?
     let m = parse_model(std.sys.Fs.read(o.model)?)?
     let s = special_tokens(m.p.n_vocab)
     let language = if o.lang == "auto" { 0 } else { language_token(s, o.lang)? }
@@ -83,7 +83,7 @@ priv fn run(o: Options, work: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.
 }
 
 /// Runs one job and returns the error message, or "" when it finished.
-priv fn job(o: Options, work: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+priv fn job(o: Options, work: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     run(o, work) catch {
         std.sys.IoError { .. } => return "cannot read the model or audio file"
         std.Malformed { .. } => return "the model file is damaged or incomplete; download it again"
@@ -95,7 +95,7 @@ priv fn job(o: Options, work: str) -> str needs { std.sys.Fs, std.sys.Stdio, std
 }
 
 /// `stt worker WORK MODEL AUDIO LANG transcribe|translate`: the window's background job.
-priv fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+priv fn worker(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     if args.len() < 6u64 { return 2 }
     let work = args[1].clone()
     let o = Options { model: args[2].clone(), audio: args[3].clone(), lang: args[4].clone(), translate: args[5] == "translate", tokens: false }
@@ -110,7 +110,7 @@ pub fn main() -> u8 {
     // `stt gui [AUDIO.wav]`, or the stt-gui copy with no arguments or with a .wav dropped on it.
     let gui_copy = provide { std.sys.Host } { is_window_program() }
     let asked = args.len() > 0u64 && args[0] == "gui"
-    let dropped = gui_copy && args.len() == 1u64 && args[0].lower().ends_with(".wav")
+    let dropped = gui_copy && args.len() == 1u64 && args[0].contains(".")
     if asked || dropped || (gui_copy && args.len() == 0u64) {
         let src = if dropped { args[0].clone() } else if asked && args.len() > 1u64 { args[1].clone() } else { "" }
         return provide { std.sys.Host, ui.WindowHost } {
@@ -137,7 +137,7 @@ priv fn command_line(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     }
     let o = parse_args(args) catch {
         UsageError { .. } => {
-            std.sys.Stdio.eprintln("usage: stt MODEL.bin AUDIO.wav [--lang id|en|auto] [--translate]\n       stt gui\n       stt update")
+            std.sys.Stdio.eprintln("usage: stt MODEL.bin AUDIO [--lang id|en|auto] [--translate]\n       stt gui\n       stt update")
             return 2
         }
     }
