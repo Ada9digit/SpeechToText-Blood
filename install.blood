@@ -65,9 +65,15 @@ pub fn migrate(status: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         return 1u8
     }
     let _ = write_file(status, "done")
-    // Without rights again: once the window has closed, remove the old copies and start the new one.
+    // Without rights again, in a PowerShell of its own (this program is one of the files to remove):
+    // once the window has closed, remove the old copies and start the new one.
     let dst = program_dir()
-    let script = "Start-Sleep -Seconds 3; $$src = ${quoted(src)}; $$dst = ${quoted(dst.clone())}; ${FILES}foreach ($$f in $$names) { if (Test-Path -LiteralPath (Join-Path $$dst $$f.Name)) { Remove-Item -LiteralPath $$f.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; if (-not (Get-ChildItem -LiteralPath $$src -Force)) { Remove-Item -LiteralPath $$src -Force -ErrorAction SilentlyContinue }; Start-Process -FilePath (Join-Path $$dst 'stt-gui.exe') -WorkingDirectory $$dst"
-    let _ = run_script(script)
+    let head = "Start-Sleep -Seconds 3; $$src = ${quoted(src)}; $$dst = ${quoted(dst.clone())}; "
+    let clean = "foreach ($$f in $$names) { if (Test-Path -LiteralPath (Join-Path $$dst $$f.Name)) { for ($$i = 0; $$i -lt 20 -and (Test-Path -LiteralPath $$f.FullName); $$i++) { Remove-Item -LiteralPath $$f.FullName -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 } } }; "
+    let rest = "foreach ($$n in 'stt.exe.old','stt-gui.exe.old','stt.exe.new','stt-gui.exe.new','ffmpeg.zip.part','ffmpeg_unpack','ggml-base.bin.part','ggml-small.bin.part','ggml-tiny.bin.part') { Remove-Item -LiteralPath (Join-Path $$src $$n) -Recurse -Force -ErrorAction SilentlyContinue }; if (-not (Get-ChildItem -LiteralPath $$src -Force)) { Remove-Item -LiteralPath $$src -Force -ErrorAction SilentlyContinue }; "
+    let start = "Start-Process -FilePath (Join-Path $$dst 'stt-gui.exe') -WorkingDirectory $$dst"
+    // The script travels encoded, which keeps quotes and spaces in folder names intact.
+    let inner = "${head}${FILES}${clean}${rest}${start}"
+    let _ = run_script("$$b = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(${quoted(inner)})); Start-Process -FilePath powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$$b")
     0u8
 }
