@@ -75,6 +75,30 @@ pub fn piece_end(samples: [f32], start: u64) -> u64 {
     best
 }
 
+/// The window can draw about 32,000 characters per frame (every label included); text past that
+/// limit is silently not drawn. A long result is therefore shown one page at a time.
+pub const PAGE_BYTES: u64 = 6000u64
+
+/// Cuts `text` into pieces of at most `max` bytes, at a space when there is one, never inside a letter.
+/// Joining the pieces gives `text` back.
+pub fn pages(text: str, max: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    while text.len() - start > max {
+        let end = start + max
+        while end > start + max / 2u64 && text.byte(end - 1u64) != 32u8 && text.byte(end - 1u64) != 10u8 { end -= 1u64 }
+        if end == start + max / 2u64 {
+            end = start + max
+            // Bytes 0x80..0xBF continue a UTF-8 letter.
+            while end > start + 1u64 && text.byte(end) >= 128u8 && text.byte(end) < 192u8 { end -= 1u64 }
+        }
+        out.push(text[start..end].clone())
+        start = end
+    }
+    out.push(text[start..text.len()].clone())
+    out
+}
+
 test "a repeated word is a loop and is cut to one copy" {
     let t: Vec<u64> = [7u64, 8u64, 1u64, 2u64, 1u64, 2u64, 1u64, 2u64, 1u64, 2u64, 1u64, 2u64]
     assert loop_period(t) == 2u64
@@ -87,4 +111,18 @@ test "ordinary text is not a loop" {
     let t: Vec<u64> = [1u64, 2u64, 3u64, 1u64, 2u64, 3u64, 4u64]
     assert loop_period(t) == 0u64
     assert without_loop(t).len() == 7u64
+}
+
+test "a long result is cut into pages that join back to the same text" {
+    let text = "satu dua tiga empat lima"
+    let p = pages(text, 10u64)
+    assert p.len() == 3u64
+    assert p[0] == "satu dua "
+    assert "${p[0]}${p[1]}${p[2]}" == text
+}
+
+test "a page never cuts a letter in half" {
+    let p = pages("ééééé", 5u64)
+    assert p[0] == "éé"
+    assert "${p[0]}${p[1]}${p[2]}" == "ééééé"
 }

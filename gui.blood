@@ -4,7 +4,7 @@ namespace stt
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Fetch(str), Migrate, Tick }
+pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Fetch(str), Migrate, Page(u64), Tick }
 
 pub struct State {
     src: str = ""
@@ -15,6 +15,7 @@ pub struct State {
     phase: Phase = .Idle
     note: str = ""
     text: str = ""
+    page: u64 = 0
     done: u64 = 0
     total: u64 = 0
     tick: u64 = 0
@@ -195,8 +196,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         } else {
             v.col("out", ui.Box { h: .Fill, gap: 12.0, style: card }) { mut v =>
                 title(mut v, "rt", "Hasil")
-                v.scroll("result", ui.Box { h: .Fill }) { mut v =>
-                    label(mut v, "body", if s.text.trim().len() == 0u64 { "(tidak ada ucapan yang terbaca)" } else { s.text.clone() }, 17.0, INK)
+                let parts = pages(s.text.clone(), PAGE_BYTES)
+                let count = parts.len()
+                let at = std.num.min(s.page, count - 1u64)
+                // A new key for each page, so that it opens at its first line.
+                v.scroll("result${at}", ui.Box { h: .Fill }) { mut v =>
+                    label(mut v, "body", if s.text.trim().len() == 0u64 { "(tidak ada ucapan yang terbaca)" } else { parts[at].clone() }, 17.0, INK)
+                }
+                if count > 1u64 {
+                    v.row("pager", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        pill(mut v, "prev", "Sebelumnya", .Fixed(140.0), Msg.Page(if at > 0u64 { at - 1u64 } else { 0u64 }))
+                        label(mut v, "pageno", "Halaman ${at + 1u64} dari ${count}", 13.0, MUTED)
+                        pill(mut v, "next", "Berikutnya", .Fixed(140.0), Msg.Page(std.num.min(at + 1u64, count - 1u64)))
+                    }
                 }
                 v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
                     pill(mut v, "copy", "Salin", .Fill, Msg.Copy)
@@ -300,6 +312,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 } else { s.note = "Tidak bisa memulai pemindahan." }
             }
         }
+        .Page(x) => s.page = x
         .Again => {
             s.phase = .Idle
             s.note = ""
@@ -365,6 +378,7 @@ fn poll(mut s: State) needs { std.sys.Fs } {
     } else {
         s.text = read_file(work_file(s, "result.txt"))
         s.phase = .Done
+        s.page = 0u64
         s.note = ""
     }
 }
