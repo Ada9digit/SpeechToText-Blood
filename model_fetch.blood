@@ -1,0 +1,25 @@
+/// `stt fetch NAME STATUSFILE`: downloads `ggml-NAME.bin` next to the program. A cut download resumes.
+namespace stt
+
+const MODEL_BASE: str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+
+pub fn model_label(name: str) -> str {
+    if name == "base" { "base (148 MB)" } else if name == "small" { "small (488 MB)" } else { name.clone() }
+}
+
+pub fn fetch_model(name: str, status: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !(name == "tiny" || name == "base" || name == "small") { return 2u8 }
+    let target = std.path.join(self_dir(), "ggml-${name}.bin")
+    let part = "${target}.part"
+    let c = std.sys.command(if on_windows() { "curl.exe" } else { "curl" })
+    for a in ["-fsSL", "-C", "-", "--retry", "20", "--retry-all-errors", "-o", part.clone(), "${MODEL_BASE}ggml-${name}.bin"] { std.sys.arg(mut c, a) }
+    let got = try { std.sys.Process.run_status(c)? } catch { _ => return finish(status, "error: curl tidak bisa dijalankan") }
+    if !(got.status is .Code { code } && code == 0u8) { return finish(status, "error: unduhan gagal; tekan lagi, akan dilanjutkan") }
+    try { std.sys.Fs.rename(part, target)? } catch { _ => return finish(status, "error: tidak bisa menyimpan model") }
+    finish(status, "done")
+}
+
+fn finish(status: str, text: str) -> u8 needs { std.sys.Fs } {
+    let _ = write_file(status, text.clone())
+    if text == "done" { 0u8 } else { 1u8 }
+}

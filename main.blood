@@ -43,23 +43,32 @@ priv fn run(o: Options, work: str) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     let s = special_tokens(m.p.n_vocab)
     let language = if o.lang == "auto" { 0 } else { language_token(s, o.lang)? }
     let gui = work.len() > 0u64
-    let total = (samples.len() + CHUNK_SAMPLES - 1) / CHUNK_SAMPLES
+    // `--tokens` is the plain greedy decoder on fixed 30 s pieces, for comparing with openai-whisper.
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    while at < samples.len() {
+        at = if o.tokens { std.num.min(at + CHUNK_SAMPLES, samples.len()) } else { piece_end(samples, at) }
+        ends.push(at)
+    }
+    let labels = label_tokens(m, s)
     let text: Vec<u8> = []
 
     let start: u64 = 0
     let done: u64 = 0
-    while start < samples.len() {
+    for end in ends {
         if gui {
             if std.sys.Fs.exists(std.path.join(work, "cancel"))? { return }
-            std.sys.write_text(std.path.join(work, "progress.txt"), "${done} ${total}")?
+            std.sys.write_text(std.path.join(work, "progress.txt"), "${done} ${ends.len()}")?
         }
-        let end = std.num.min(start + CHUNK_SAMPLES, samples.len())
         let chunk = samples.slice(start, end)
+        start = end
+        done += 1
+        if !o.tokens && is_silent(chunk) { continue }
         let audio = encode(m, log_mel(chunk, m.filters))?
         if language == 0 && s.multilingual {
             language = detect_language(m, audio, s)?
         }
-        let ids = decode(m, audio, language, o.translate)?
+        let ids = if o.tokens { decode(m, audio, language, o.translate)? } else { decode_clean(m, audio, language, o.translate, labels)? }
         if gui {
             for b in detokenize(m, ids) { text.push(b) }
             std.sys.Fs.write(std.path.join(work, "result.txt"), text.clone())?
@@ -74,9 +83,8 @@ priv fn run(o: Options, work: str) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
         } else {
             std.sys.Stdio.write_out(detokenize(m, ids))?
         }
-        start = end
-        done += 1
     }
+    if gui { std.sys.Fs.write(std.path.join(work, "result.txt"), text.clone())? }
     if !o.tokens && !gui {
         std.sys.Stdio.write_out("\n")?
     }
@@ -124,6 +132,7 @@ pub fn main() -> u8 {
 
 priv fn command_line(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     if args.len() > 0u64 && args[0] == "worker" { return worker(args) }
+    if args.len() == 3u64 && args[0] == "fetch" { return fetch_model(args[1].clone(), args[2].clone()) }
     if args.len() == 2u64 && args[0] == "pick" { return choose_file(args[1].clone()) }
     if args.len() > 0u64 && args[0] == "update" {
         // `stt update` prints the answer; the window passes a file to write it to.

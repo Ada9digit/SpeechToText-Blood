@@ -4,7 +4,7 @@ namespace stt
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Tick }
+pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Fetch(str), Tick }
 
 pub struct State {
     src: str = ""
@@ -21,6 +21,7 @@ pub struct State {
     work: str = ""
     picking: bool = false
     updating: bool = false
+    fetching: str = ""
     stage: str = ""
 }
 
@@ -176,16 +177,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     chip(mut v, "toen", "Terjemahkan ke Inggris", s.translate, false, true, Msg.Translate(true))
                 }
                 title(mut v, "tq", "Model")
-                if s.models.len() == 0u64 {
-                    label(mut v, "nomodel", "Belum ada file ggml-*.bin di folder program.", 13.0, ERROR)
-                } else {
-                    v.row("models", ui.Box { gap: 3.0 }) { mut v =>
-                        for i in 0..s.models.len() {
-                            let name = s.models[i].clone()
-                            chip(mut v, name.clone(), name.clone(), s.model == name, i == 0u64, i + 1u64 == s.models.len(), Msg.Model(name.clone()))
-                        }
+                v.row("models", ui.Box { gap: 3.0 }) { mut v =>
+                    let names = model_choices(s.models)
+                    for i in 0..names.len() {
+                        let name = names[i].clone()
+                        let have = holds(s.models, name)
+                        let text = if have { name.clone() } else if s.fetching == name { "Mengunduh..." } else { "Unduh ${model_label(name)}" }
+                        let msg = if have { Msg.Model(name.clone()) } else { Msg.Fetch(name.clone()) }
+                        chip(mut v, name.clone(), text, s.model == name, i == 0u64, i + 1u64 == names.len(), msg)
                     }
                 }
+                label(mut v, "modelhint", "tiny cepat tetapi sering salah. base dan small lebih akurat, tetapi lebih lambat.", 12.0, MUTED)
             }
             hero_button(mut v, "start", "Transkripsikan", Msg.Start)
         } else {
@@ -272,6 +274,16 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 } else { s.note = "Tidak bisa memulai pemeriksaan." }
             }
         }
+        .Fetch(name) => {
+            if s.fetching.len() == 0u64 && s.phase != .Running {
+                remove_file(work_file(s, "fetch.txt"))
+                if spawn_self(["fetch", name.clone(), work_file(s, "fetch.txt")]) {
+                    s.fetching = name.clone()
+                    s.note = "Mengunduh model ${model_label(name)}. Biarkan jendela ini terbuka."
+                    cmds.send(Msg.Tick)
+                } else { s.note = "Tidak bisa memulai unduhan." }
+            }
+        }
         .Again => {
             s.phase = .Idle
             s.note = ""
@@ -295,7 +307,18 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                     s.updating = false
                 }
             }
-            if s.picking || s.updating || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
+            if s.fetching.len() > 0u64 {
+                let answer = read_file(work_file(s, "fetch.txt"))
+                if answer.len() > 0u64 {
+                    if answer == "done" {
+                        s.models = models_present()
+                        s.model = s.fetching.clone()
+                        s.note = "Model ${s.fetching} siap dipakai."
+                    } else { s.note = answer }
+                    s.fetching = ""
+                }
+            }
+            if s.picking || s.updating || s.fetching.len() > 0u64 || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
         }
     }
     move cmds
@@ -330,15 +353,34 @@ fn version_text() -> str {
 // ---------- files and processes ----------
 
 pub fn initial() -> State needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let models = models_present()
+    // The most accurate one that is not too slow for a plain CPU.
+    let model = ""
+    for name in models { if name != "medium" || model.len() == 0u64 { model = name.clone() } }
+    let work = std.path.join(tmp_dir(), "stt_blood_${std.sys.Process.pid()}")
+    try { std.sys.Fs.make_dir_all(work.clone())? } catch { _ => () }
+    State { models: move models, model: move model, work: move work }
+}
+
+fn models_present() -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     let dir = self_dir()
     let models: Vec<str> = []
     for name in ["tiny", "base", "small", "medium"] {
         if exists(std.path.join(dir.clone(), "ggml-${name}.bin")) { models.push(name.clone()) }
     }
-    let model = if models.len() > 0u64 { models[0].clone() } else { "" }
-    let work = std.path.join(tmp_dir(), "stt_blood_${std.sys.Process.pid()}")
-    try { std.sys.Fs.make_dir_all(work.clone())? } catch { _ => () }
-    State { models: move models, model: move model, work: move work }
+    models
+}
+
+fn holds(list: Vec<str>, name: str) -> bool {
+    for x in list { if x == name { return true } }
+    false
+}
+
+/// tiny, base and small are always offered (missing ones as a download); medium only when its file is there.
+fn model_choices(present: Vec<str>) -> Vec<str> {
+    let names: Vec<str> = ["tiny", "base", "small"]
+    if holds(present, "medium") { names.push("medium") }
+    names
 }
 
 fn exists(path: str) -> bool needs { std.sys.Fs } {

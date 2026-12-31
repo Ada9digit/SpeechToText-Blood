@@ -1,0 +1,90 @@
+/// What keeps a transcript readable: no endless repeats, no text made up for silence, and no cut in the middle of a word.
+namespace stt
+
+/// How many times in a row a run of `period` tokens may appear before it counts as a loop.
+fn repeat_limit(period: u64) -> u64 { if period <= 2u64 { 5u64 } else if period <= 5u64 { 4u64 } else { 3u64 } }
+
+/// The period of the loop at the end of `tokens`, or 0 when there is none.
+pub fn loop_period(tokens: [u64]) -> u64 {
+    for period in 1..33u64 {
+        let need = period * repeat_limit(period)
+        if need > tokens.len() { continue }
+        let same = true
+        for i in (tokens.len() - need + period)..tokens.len() {
+            if tokens[i] != tokens[i - period] {
+                same = false
+                break
+            }
+        }
+        if same { return period }
+    }
+    0u64
+}
+
+/// `tokens` with the repeats at its end reduced to one copy.
+pub fn without_loop(tokens: [u64]) -> Vec<u64> {
+    let period = loop_period(tokens)
+    let end = tokens.len()
+    if period > 0u64 {
+        while end >= 2u64 * period {
+            let same = true
+            for i in (end - period)..end {
+                if tokens[i] != tokens[i - period] {
+                    same = false
+                    break
+                }
+            }
+            if !same { break }
+            end -= period
+        }
+    }
+    let out: Vec<u64> = []
+    for i in 0..end { out.push(tokens[i]) }
+    out
+}
+
+/// True when no tenth of a second in `audio` is louder than about -54 dB: Whisper invents text for silence.
+pub fn is_silent(audio: [f32]) -> bool {
+    let at: u64 = 0
+    while at < audio.len() {
+        let end = std.num.min(at + 1600u64, audio.len())
+        let sum: f32 = 0.0
+        for i in at..end { sum += audio[i] * audio[i] }
+        if sum / (end - at).to_f32() > 0.000004 { return false }
+        at = end
+    }
+    true
+}
+
+/// Where the piece starting at `start` ends: the quietest spot in its last 5 seconds, so words stay whole.
+pub fn piece_end(samples: [f32], start: u64) -> u64 {
+    if samples.len() - start <= CHUNK_SAMPLES { return samples.len() }
+    let limit = start + CHUNK_SAMPLES
+    let best = limit
+    let quietest = std.f32.INFINITY
+    let at = limit - 80000u64
+    while at + 3200u64 <= limit {
+        let sum: f32 = 0.0
+        for i in at..(at + 3200u64) { sum += samples[i] * samples[i] }
+        if sum < quietest {
+            quietest = sum
+            best = at + 1600u64
+        }
+        at += 1600u64
+    }
+    best
+}
+
+test "a repeated word is a loop and is cut to one copy" {
+    let t: Vec<u64> = [7u64, 8u64, 1u64, 2u64, 1u64, 2u64, 1u64, 2u64, 1u64, 2u64, 1u64, 2u64]
+    assert loop_period(t) == 2u64
+    let cut = without_loop(t)
+    assert cut.len() == 4u64
+    assert cut[3] == 2u64
+}
+
+test "ordinary text is not a loop" {
+    let t: Vec<u64> = [1u64, 2u64, 3u64, 1u64, 2u64, 3u64, 4u64]
+    assert loop_period(t) == 0u64
+    assert without_loop(t).len() == 7u64
+}

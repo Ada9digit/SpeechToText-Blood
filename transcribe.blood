@@ -102,6 +102,98 @@ pub fn decode(m: Model, audio: Mat, language: u64, translate: bool) -> Vec<u64> 
     out
 }
 
+/// Tokens that open a sound label such as "[MUSIC]" or "(applause)".
+pub fn label_tokens(m: Model, s: Special) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for t in 0..=s.eot {
+        let skip = false
+        if t < m.vocab.len() {
+            for b in m.vocab[t] {
+                if b == 32u8 { continue }
+                skip = b == 91u8 || b == 40u8
+                break
+            }
+        }
+        out.push(skip)
+    }
+    out
+}
+
+/// A token drawn from the model's probabilities, flattened by `heat`. `seed` moves on each call.
+priv fn draw_token(logits: [f32], s: Special, labels: [bool], first: bool, heat: f32, mut seed: u64) -> u64 {
+    let top = std.f32.NEG_INFINITY
+    for i in 0..=s.eot {
+        if !labels[i] { top = std.f32.max(top, logits[i]) }
+    }
+    let weights: Vec<f32> = []
+    let sum: f32 = 0.0
+    for i in 0..=s.eot {
+        let blocked = labels[i] || (first && (i == s.eot || i == 220))
+        let w: f32 = if blocked { 0.0 } else { ((logits[i] - top) / heat).exp() }
+        weights.push(w)
+        sum += w
+    }
+    seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+    let left = sum * (seed.to_f32() / 2147483648.0)
+    for i in 0..=s.eot {
+        left -= weights[i]
+        if left < 0.0 { return i }
+    }
+    s.eot
+}
+
+/// One try at a piece. With `heat` 0 it takes the likeliest token. It stops as soon as the text loops.
+priv fn attempt(m: Model, audio: Mat, language: u64, translate: bool, labels: [bool], heat: f32) -> (Vec<u64>, bool) needs { std.tasks.Tasks } fails { ModelError } {
+    let s = special_tokens(m.p.n_vocab)
+    let prompt: Vec<u64> = [s.sot]
+    if s.multilingual {
+        prompt.push(language)
+        prompt.push(if translate { s.translate } else { s.transcribe })
+    }
+    prompt.push(s.no_timestamps)
+
+    let d = new_decoder(m, audio)?
+    let logits: Vec<f32> = []
+    for t in prompt { logits = step(m, mut d, t)? }
+    let out: Vec<u64> = []
+    let seed: u64 = 20261231
+    while out.len() < m.p.n_text_ctx / 2 && d.fed < m.p.n_text_ctx {
+        let first = out.is_empty()
+        let next = if heat > 0.0 {
+            draw_token(logits, s, labels, first, heat, mut seed)
+        } else {
+            let best: u64 = s.eot
+            let score = std.f32.NEG_INFINITY
+            for i in 0..=s.eot {
+                let blocked = labels[i] || (first && (i == s.eot || i == 220))
+                if !blocked && logits[i] > score {
+                    best = i
+                    score = logits[i]
+                }
+            }
+            best
+        }
+        if next == s.eot { break }
+        out.push(next)
+        if loop_period(out) > 0u64 { return (move out, true) }
+        if d.fed == m.p.n_text_ctx { break }
+        logits = step(m, mut d, next)?
+    }
+    (move out, false)
+}
+
+/// Like `decode`, but a piece that starts repeating itself is tried again more freely; if every try
+/// loops, the first one is kept with its repeats removed.
+pub fn decode_clean(m: Model, audio: Mat, language: u64, translate: bool, labels: [bool]) -> Vec<u64> needs { std.tasks.Tasks } fails { ModelError } {
+    let (first, looped) = attempt(m, audio, language, translate, labels, 0.0)?
+    if !looped { return first }
+    for heat in [0.4f32, 0.8f32] {
+        let (again, still) = attempt(m, audio, language, translate, labels, heat)?
+        if !still { return again }
+    }
+    without_loop(first)
+}
+
 /// UTF-8 bytes of a token sequence.
 pub fn detokenize(m: Model, tokens: [u64]) -> Vec<u8> {
     let out: Vec<u8> = []
