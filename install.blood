@@ -1,0 +1,73 @@
+/// Moving the program into `C:\Program Files\SpeechToText-Blood` (64-bit), and doing the things that
+/// need administrator rights once it lives there. Windows asks the person each time.
+namespace stt
+
+const APP_DIR: str = "SpeechToText-Blood"
+
+fn program_dir() -> str needs { std.sys.Env } {
+    let a = std.sys.Env.var("ProgramW6432")
+    if a is .Some(x) { return std.path.join(x, APP_DIR) }
+    "C:\\Program Files\\${APP_DIR}"
+}
+
+fn slashes(p: str) -> str { p.replace("/", "\\").lower() }
+
+/// True when the button to move makes sense.
+pub fn can_migrate() -> bool needs { std.sys.Env, std.sys.Process } {
+    on_windows() && slashes(self_dir()) != slashes(program_dir())
+}
+
+fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
+
+fn run_script(script: str) -> u8 needs { std.sys.Process } {
+    let c = std.sys.command("powershell")
+    for a in ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script.clone()] { std.sys.arg(mut c, a) }
+    let o = try { std.sys.Process.run_status(c)? } catch { _ => return 1u8 }
+    if o.status is .Code { code } { return code }
+    1u8
+}
+
+/// Runs this program again as administrator with `args` and waits. False when refused or failed.
+pub fn elevated(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let list = std.bytes.Bytes.new()
+    for i in 0..args.len() {
+        if i > 0u64 { list.push_str(",") }
+        list.push_str(quoted("\"${args[i]}\""))
+    }
+    let me = quoted(self_path_or())
+    let script = "try { $$p = Start-Process -FilePath ${me} -ArgumentList ${list.to_str() ?? ""} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $$p.ExitCode } catch { exit 1 }"
+    run_script(script) == 0u8
+}
+
+/// True when this program may write into its own folder (false in Program Files without rights).
+pub fn folder_writable() -> bool needs { std.sys.Fs, std.sys.Process } {
+    let probe = std.path.join(self_dir(), ".write_test_${std.sys.Process.pid()}")
+    if !write_file(probe.clone(), "x") { return false }
+    remove_file(probe)
+    true
+}
+
+const FILES: str = "$$names = @(Get-ChildItem -LiteralPath $$src | Where-Object { $$n = $$_.Name; $$n -eq 'stt.exe' -or $$n -eq 'stt-gui.exe' -or $$n -like 'ggml-*.bin' -or $$n -eq 'ffmpeg.exe' -or $$n -eq 'ffmpeg' }); "
+
+/// `stt install SOURCE` (run as administrator): copies program and downloads, makes the shortcuts.
+pub fn install_from(src: str) -> u8 needs { std.sys.Env, std.sys.Process } {
+    let head = "$$ErrorActionPreference = 'Stop'; $$src = ${quoted(src.clone())}; $$dst = ${quoted(program_dir())}; "
+    let copy = "New-Item -ItemType Directory -Force -Path $$dst | Out-Null; foreach ($$f in $$names) { Copy-Item -LiteralPath $$f.FullName -Destination $$dst -Recurse -Force }; "
+    let links = "$$w = New-Object -ComObject WScript.Shell; foreach ($$where in 'CommonPrograms','CommonDesktopDirectory') { $$l = $$w.CreateShortcut((Join-Path ([Environment]::GetFolderPath($$where)) 'SpeechToText-Blood.lnk')); $$l.TargetPath = (Join-Path $$dst 'stt-gui.exe'); $$l.WorkingDirectory = $$dst; $$l.Save() }"
+    run_script("${head}${FILES}${copy}${links}")
+}
+
+/// `stt migrate STATUSFILE`: the window's "Pindahkan ke Program Files".
+pub fn migrate(status: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let src = self_dir()
+    if !elevated(["install", src.clone()]) {
+        let _ = write_file(status, "error: tidak dipindahkan (izin ditolak atau penyalinan gagal)")
+        return 1u8
+    }
+    let _ = write_file(status, "done")
+    // Without rights again: once the window has closed, remove the old copies and start the new one.
+    let dst = program_dir()
+    let script = "Start-Sleep -Seconds 3; $$src = ${quoted(src)}; $$dst = ${quoted(dst.clone())}; ${FILES}foreach ($$f in $$names) { if (Test-Path -LiteralPath (Join-Path $$dst $$f.Name)) { Remove-Item -LiteralPath $$f.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; if (-not (Get-ChildItem -LiteralPath $$src -Force)) { Remove-Item -LiteralPath $$src -Force -ErrorAction SilentlyContinue }; Start-Process -FilePath (Join-Path $$dst 'stt-gui.exe') -WorkingDirectory $$dst"
+    let _ = run_script(script)
+    0u8
+}

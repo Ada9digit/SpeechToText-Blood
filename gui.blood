@@ -4,7 +4,7 @@ namespace stt
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Fetch(str), Tick }
+pub enum Msg { Src(str), Lang(str), Translate(bool), Model(str), Browse, Start, Cancel, Copy, Save, Again, Update, Close, Fetch(str), Migrate, Tick }
 
 pub struct State {
     src: str = ""
@@ -22,6 +22,8 @@ pub struct State {
     picking: bool = false
     updating: bool = false
     fetching: str = ""
+    movable: bool = false
+    moving: bool = false
     stage: str = ""
 }
 
@@ -211,7 +213,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             } else {
                 v.spacer("noupd", .Hug, .Hug)
             }
-            label(mut v, "ver", version_text(), 12.0, MUTED)
+            if s.movable && s.phase != .Running {
+                pill(mut v, "move", if s.moving { "Memindahkan..." } else { "Pindah ke Program Files" }, .Fill, Msg.Migrate)
+            } else {
+                label(mut v, "ver", version_text(), 12.0, MUTED)
+            }
             pill(mut v, "close", "Tutup", .Fixed(120.0), Msg.Close)
         }
     }
@@ -284,6 +290,16 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 } else { s.note = "Tidak bisa memulai unduhan." }
             }
         }
+        .Migrate => {
+            if !s.moving && s.phase != .Running && s.fetching.len() == 0u64 {
+                remove_file(work_file(s, "move.txt"))
+                if spawn_self(["migrate", work_file(s, "move.txt")]) {
+                    s.moving = true
+                    s.note = "Setujui izin administrator. Program akan terbuka lagi dari Program Files."
+                    cmds.send(Msg.Tick)
+                } else { s.note = "Tidak bisa memulai pemindahan." }
+            }
+        }
         .Again => {
             s.phase = .Idle
             s.note = ""
@@ -318,7 +334,14 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                     s.fetching = ""
                 }
             }
-            if s.picking || s.updating || s.fetching.len() > 0u64 || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
+            if s.moving {
+                let answer = read_file(work_file(s, "move.txt"))
+                if answer == "done" { cmds.push(ui.Effect.Quit) } else if answer.len() > 0u64 {
+                    s.note = answer
+                    s.moving = false
+                }
+            }
+            if s.moving || s.picking || s.updating || s.fetching.len() > 0u64 || s.phase == .Running { cmds.after(std.time.millis(40), Msg.Tick) }
         }
     }
     move cmds
@@ -359,7 +382,7 @@ pub fn initial() -> State needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     for name in models { if name != "medium" || model.len() == 0u64 { model = name.clone() } }
     let work = std.path.join(tmp_dir(), "stt_blood_${std.sys.Process.pid()}")
     try { std.sys.Fs.make_dir_all(work.clone())? } catch { _ => () }
-    State { models: move models, model: move model, work: move work }
+    State { models: move models, model: move model, work: move work, movable: can_migrate() }
 }
 
 fn models_present() -> Vec<str> needs { std.sys.Fs, std.sys.Process } {

@@ -9,6 +9,11 @@ pub fn model_label(name: str) -> str {
 
 pub fn fetch_model(name: str, status: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if !(name == "tiny" || name == "base" || name == "small") { return 2u8 }
+    if on_windows() && !folder_writable() {
+        if elevated(["fetch", name.clone(), status.clone()]) { return 0u8 }
+        if read_file(status.clone()).len() == 0u64 { return finish(status, "error: izin administrator tidak diberikan") }
+        return 1u8
+    }
     let target = std.path.join(self_dir(), "ggml-${name}.bin")
     let part = "${target}.part"
     let c = std.sys.command(if on_windows() { "curl.exe" } else { "curl" })

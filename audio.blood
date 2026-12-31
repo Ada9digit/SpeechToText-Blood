@@ -59,8 +59,21 @@ fn find_ffmpeg(work: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Proces
     let c = std.sys.command("ffmpeg")
     std.sys.arg(mut c, "-version")
     if succeeds(c) { return "ffmpeg" }
-    download_ffmpeg(dir, work)?
+    if folder_writable() {
+        download_ffmpeg(dir, work)?
+    } else {
+        say_stage(work.clone(), "Mengunduh FFmpeg, 85 MB, sekali saja (perlu izin administrator)...")
+        if !elevated(["getffmpeg", std.path.join(tmp_dir(), "stt_ffmpeg.txt")]) { fail WavError { why: "FFmpeg belum terpasang (izin ditolak atau unduhan gagal)" } }
+    }
     near
+}
+
+/// `stt getffmpeg STATUSFILE` (run as administrator).
+pub fn fetch_ffmpeg(status: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try { download_ffmpeg(self_dir(), "")? } catch { WavError { why } => {
+        let _ = write_file(status, why.clone())
+        return 1u8 } }
+    0u8
 }
 
 /// A cut download is kept as `ffmpeg.zip.part` and resumed the next time.

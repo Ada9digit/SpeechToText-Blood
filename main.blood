@@ -134,7 +134,15 @@ priv fn command_line(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     if args.len() > 0u64 && args[0] == "worker" { return worker(args) }
     if args.len() == 3u64 && args[0] == "fetch" { return fetch_model(args[1].clone(), args[2].clone()) }
     if args.len() == 2u64 && args[0] == "pick" { return choose_file(args[1].clone()) }
+    if args.len() == 2u64 && args[0] == "install" { return install_from(args[1].clone()) }
+    if args.len() == 2u64 && args[0] == "migrate" { return migrate(args[1].clone()) }
+    if args.len() == 2u64 && args[0] == "getffmpeg" { return fetch_ffmpeg(args[1].clone()) }
     if args.len() > 0u64 && args[0] == "update" {
+        if on_windows() && !folder_writable() {
+            let file = if args.len() > 1u64 { args[1].clone() } else { std.path.join(tmp_dir(), "stt_update.txt") }
+            if !elevated(["update", file.clone()]) { let _ = write_file(file, "Pembaruan dibatalkan: izin administrator tidak diberikan.") }
+            return 0
+        }
         // `stt update` prints the answer; the window passes a file to write it to.
         let answer = update_now()
         if args.len() > 1u64 {
