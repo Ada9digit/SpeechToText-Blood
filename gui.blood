@@ -159,38 +159,42 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 pill(mut v, "cancel", "Batal", .Fixed(140.0), Msg.Cancel)
             }
         } else if s.phase != .Done {
-            v.col("c1", ui.Box { gap: 10.0, style: card }) { mut v =>
-                title(mut v, "l1", "File audio atau video")
-                v.row("pathrow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.field("src", "Tempel lokasi file di sini", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(44.0) }) { move next => Msg.Src(next) }
-                    pill(mut v, "browse", "Pilih...", .Fixed(96.0), Msg.Browse)
-                }
-                if s.picking { label(mut v, "pk", "Pilih file di jendela yang terbuka.", 12.0, PRIMARY) }
-            }
-            v.col("c2", ui.Box { gap: 10.0, style: card }) { mut v =>
-                title(mut v, "tl", "Bahasa ucapan")
-                v.row("lang", ui.Box { gap: 3.0 }) { mut v =>
-                    chip(mut v, "id", "Indonesia", s.lang == "id", true, false, Msg.Lang("id"))
-                    chip(mut v, "en", "Inggris", s.lang == "en", false, false, Msg.Lang("en"))
-                    chip(mut v, "au", "Otomatis", s.lang == "auto", false, true, Msg.Lang("auto"))
-                }
-                title(mut v, "tm", "Hasil")
-                v.row("task", ui.Box { gap: 3.0 }) { mut v =>
-                    chip(mut v, "same", "Sesuai ucapan", !s.translate, true, false, Msg.Translate(false))
-                    chip(mut v, "toen", "Terjemahkan ke Inggris", s.translate, false, true, Msg.Translate(true))
-                }
-                title(mut v, "tq", "Model")
-                v.row("models", ui.Box { gap: 3.0 }) { mut v =>
-                    let names = model_choices(s.models)
-                    for i in 0..names.len() {
-                        let name = names[i].clone()
-                        let have = holds(s.models, name)
-                        let text = if have { name.clone() } else if s.fetching == name { "Mengunduh..." } else { "Unduh ${model_label(name)}" }
-                        let msg = if have { Msg.Model(name.clone()) } else { Msg.Fetch(name.clone()) }
-                        chip(mut v, name.clone(), text, s.model == name, i == 0u64, i + 1u64 == names.len(), msg)
+            // The options scroll when the window is too short; the buttons under them never leave it.
+            v.scroll("form", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                v.col("c1", ui.Box { gap: 10.0, style: card }) { mut v =>
+                    title(mut v, "l1", "File audio atau video")
+                    v.row("pathrow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.field("src", "Tempel lokasi file di sini", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(44.0) }) { move next => Msg.Src(next) }
+                        pill(mut v, "browse", "Pilih...", .Fixed(96.0), Msg.Browse)
                     }
+                    if s.picking { label(mut v, "pk", "Pilih file di jendela yang terbuka.", 12.0, PRIMARY) }
                 }
-                label(mut v, "modelhint", "tiny cepat tetapi sering salah. base dan small lebih akurat, tetapi lebih lambat.", 12.0, MUTED)
+                v.col("c2", ui.Box { gap: 10.0, style: card }) { mut v =>
+                    title(mut v, "tl", "Bahasa ucapan")
+                    v.row("lang", ui.Box { gap: 3.0 }) { mut v =>
+                        chip(mut v, "id", "Indonesia", s.lang == "id", true, false, Msg.Lang("id"))
+                        chip(mut v, "en", "Inggris", s.lang == "en", false, false, Msg.Lang("en"))
+                        chip(mut v, "au", "Otomatis", s.lang == "auto", false, true, Msg.Lang("auto"))
+                    }
+                    title(mut v, "tm", "Hasil")
+                    v.row("task", ui.Box { gap: 3.0 }) { mut v =>
+                        chip(mut v, "same", "Sesuai ucapan", !s.translate, true, false, Msg.Translate(false))
+                        chip(mut v, "toen", "Terjemahkan ke Inggris", s.translate, false, true, Msg.Translate(true))
+                    }
+                    title(mut v, "tq", "Model")
+                    v.row("models", ui.Box { gap: 3.0 }) { mut v =>
+                        let names = model_choices(s.models)
+                        for i in 0..names.len() {
+                            let name = names[i].clone()
+                            let have = holds(s.models, name)
+                            let text = if have { name.clone() } else if s.fetching == name { "Mengunduh..." } else { "Unduh ${model_label(name)}" }
+                            let msg = if have { Msg.Model(name.clone()) } else { Msg.Fetch(name.clone()) }
+                            chip(mut v, name.clone(), text, s.model == name, i == 0u64, i + 1u64 == names.len(), msg)
+                        }
+                    }
+                    // A message takes this line's room, so the footer stays where it is.
+                    if s.note.len() == 0u64 { label(mut v, "modelhint", "tiny cepat tetapi sering salah. base dan small lebih akurat, tetapi lebih lambat.", 12.0, MUTED) }
+                }
             }
             hero_button(mut v, "start", "Transkripsikan", Msg.Start)
         } else {
@@ -218,7 +222,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             hero_button(mut v, "again", "Transkripsikan lagi", Msg.Again)
         }
         if s.note.len() > 0u64 { label(mut v, "note", s.note.clone(), 13.0, if s.phase == .Failed { ERROR } else { MUTED }) }
-        if s.phase != .Done { v.spacer("push", .Fill, .Fill) }
+        if s.phase == .Running { v.spacer("push", .Fill, .Fill) }
         v.row("foot", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
             if s.phase != .Running {
                 pill(mut v, "upd", if s.updating { "Memeriksa..." } else { "Periksa pembaruan" }, .Fixed(200.0), Msg.Update)
